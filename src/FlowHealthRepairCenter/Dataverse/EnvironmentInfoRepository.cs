@@ -59,8 +59,7 @@ namespace FlowHealthRepairCenter.Dataverse
             {
                 var response = (RetrieveCurrentOrganizationResponse)_service.Execute(new RetrieveCurrentOrganizationRequest
                 {
-                    AccessType = EndpointAccessType.Default,
-                    Release = OrganizationRelease.Current
+                    AccessType = EndpointAccessType.Default
                 });
 
                 var detail = response.Detail;
