@@ -13,6 +13,7 @@ using FlowHealthRepairCenter.Reporting;
 using McTools.Xrm.Connection;
 using Microsoft.Xrm.Sdk;
 using XrmToolBox.Extensibility;
+using Label = System.Windows.Forms.Label;
 
 namespace FlowHealthRepairCenter.UI
 {
@@ -139,8 +140,8 @@ namespace FlowHealthRepairCenter.UI
                         return;
                     }
 
-                    var previous = _cboSolution.SelectedItem as SolutionInfo;
-                    var solutions = (IReadOnlyList<SolutionInfo>)args.Result;
+                    var previous = _cboSolution.SelectedItem as SolutionSummary;
+                    var solutions = (IReadOnlyList<SolutionSummary>)args.Result;
 
                     _cboSolution.BeginUpdate();
                     _cboSolution.Items.Clear();
@@ -173,7 +174,7 @@ namespace FlowHealthRepairCenter.UI
             {
                 EnvironmentName = EnvironmentDisplayName(),
                 EnvironmentUrl = ConnectionDetail != null ? ConnectionDetail.WebApplicationUrl : null,
-                Solution = _cboSolution.SelectedItem as SolutionInfo
+                Solution = _cboSolution.SelectedItem as SolutionSummary
             };
 
             SetBusy(true);

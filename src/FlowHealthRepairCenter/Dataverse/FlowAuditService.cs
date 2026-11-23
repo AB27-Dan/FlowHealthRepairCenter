@@ -16,7 +16,7 @@ namespace FlowHealthRepairCenter.Dataverse
         public string EnvironmentUrl { get; set; }
 
         /// <summary>Null means every cloud flow in the environment.</summary>
-        public SolutionInfo Solution { get; set; }
+        public SolutionSummary Solution { get; set; }
     }
 
     /// <summary>

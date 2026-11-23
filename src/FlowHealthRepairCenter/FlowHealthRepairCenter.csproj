@@ -23,6 +23,9 @@
     <!-- Brings XrmToolBox.Extensibility, McTools.Xrm.Connection and Microsoft.CrmSdk.CoreAssemblies. -->
     <PackageReference Include="XrmToolBoxPackage" Version="1.2025.10.74" />
 
+    <!-- XrmToolBox.Extensibility 1.2025.10.74 is compiled against this version (the package only requires 1.2025.7.63). -->
+    <PackageReference Include="MscrmTools.Xrm.Connection" Version="1.2025.9.64" />
+
     <!-- Compile-time only; the copy shipped with XrmToolBox is used at runtime. -->
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3">
       <ExcludeAssets>runtime</ExcludeAssets>

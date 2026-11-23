@@ -2,7 +2,7 @@ using System;
 
 namespace FlowHealthRepairCenter.Core.Models
 {
-    public sealed class SolutionInfo
+    public sealed class SolutionSummary
     {
         public Guid Id { get; set; }
         public string UniqueName { get; set; }

@@ -26,7 +26,7 @@ namespace FlowHealthRepairCenter.Dataverse
             _service = service;
         }
 
-        public IReadOnlyList<SolutionInfo> GetVisibleSolutions(CancellationToken cancellationToken)
+        public IReadOnlyList<SolutionSummary> GetVisibleSolutions(CancellationToken cancellationToken)
         {
             var query = new QueryExpression("solution")
             {
@@ -36,7 +36,7 @@ namespace FlowHealthRepairCenter.Dataverse
             query.AddOrder("friendlyname", OrderType.Ascending);
 
             return QueryPaging.RetrieveAll(_service, query, cancellationToken)
-                .Select(e => new SolutionInfo
+                .Select(e => new SolutionSummary
                 {
                     Id = e.Id,
                     UniqueName = e.GetAttributeValue<string>("uniquename"),
