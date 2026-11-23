@@ -1,18 +1,23 @@
 # Flow Health & Repair Center (FHRC)
 
-An [XrmToolBox](https://www.xrmtoolbox.com/) tool that audits Power Automate cloud flows and their connection references in a Dataverse / Dynamics 365 environment, and explains exactly why a flow is broken.
+[![build](https://github.com/AB27-Dan/FlowHealthRepairCenter/actions/workflows/build.yml/badge.svg)](https://github.com/AB27-Dan/FlowHealthRepairCenter/actions/workflows/build.yml)
 
-**Version 0.1 is read-only.** It never creates, updates or deletes anything. Repair features (safe connection-reference rebinding) come in a later version, behind preflight checks and explicit approval.
+An [XrmToolBox](https://www.xrmtoolbox.com/) tool for Power Automate cloud flows in Dataverse / Dynamics 365. It explains exactly why a flow is broken, shows every flow affected by a connection reference, and safely repairs what can be repaired.
 
-## What v0.1 does
+**Audit → Explain → Plan → Preflight → Approve → Execute → Verify → Report**
 
-- Inventories every cloud flow (`workflow` rows with `category = 5`, `type = 1`), or only the flows in one solution.
-- Loads all `connectionreference` rows and parses each flow definition (`clientdata`) to see which connectors it uses and how they're bound.
-- Runs independent audit rules (below). Every finding comes with evidence, a severity and a status: Confirmed, Unverified or NotChecked.
-- Lets you search and filter by severity, and gives you three views: flows with their details, connection references with usage counts, and all findings.
-- Exports findings (CSV), the flow inventory (CSV) and the full audit snapshot (JSON). Reports never include flow definitions, so trigger callback URLs and other secrets inside `clientdata` can't leak.
+The tool starts **read-only**. Nothing is ever changed unless you turn on repair mode, run preflight, tick each change, and confirm the target environment.
 
-Connection *health* (whether a bound connection still works) is shown as **Not checked**. That check needs the Power Platform management API, which isn't covered by the XrmToolBox Dataverse connection. A missing check is never reported as healthy.
+## Features
+
+| Area | What it does |
+|---|---|
+| Audit | Inventories cloud flows (all, or one solution) and connection references, parses each flow definition, and runs the audit rules below. Every finding has evidence and a status: Confirmed, Unverified or NotChecked. |
+| Connection health | After a Power Platform sign-in, reads connection statuses from the Power Apps API (user or admin scope). Broken, deleted or invisible connections become findings. Health that wasn't checked is never shown as healthy. |
+| Run history | Recent runs of the selected flow, with errors. "Open in Power Automate" link. |
+| Repair | Rebind a connection reference to another connection, or turn flows on and off. Preflight checks run against live data, then you approve explicitly. Each change is applied one at a time, re-read and verified, and recorded in an execution report. Rollback plans can be created from any execution. |
+| Compare | Load a snapshot exported from another environment (e.g. UAT) and list the differences from the current one (FHRC007). |
+| Reports | Findings and inventory (CSV), audit snapshot (JSON), repair plan (JSON), execution report (JSON/CSV), differences (CSV). They never contain flow definitions, tokens or callback URLs, and CSVs are protected against formula injection. |
 
 ## Audit rules
 
@@ -21,61 +26,85 @@ Connection *health* (whether a bound connection still works) is shown as **Not c
 | FHRC001 | Flow uses a connection reference that does not exist | Critical |
 | FHRC002 | Connection reference has no connection bound | High |
 | FHRC003 | Reference connector differs from the connector the flow expects | High |
+| FHRC004 | Bound connection is in error, or deleted (admin scope) | Critical |
 | FHRC005 | Flow is off (Info) or suspended (Warning) | Info / Warning |
 | FHRC006 | Flow owner is a disabled user | Warning |
-| FHRC008 | Connection reference not used by any cloud flow (full-environment scope only) | Info |
-| FHRC009 | Flow definition missing or not parseable (connector checks skipped) | Warning |
-| FHRC013 | Connector bound to an embedded connection instead of a connection reference | Warning |
+| FHRC007 | Differs from a baseline snapshot (Compare tab) | varies |
+| FHRC008 | Connection reference not used by any cloud flow (all-flows scope only) | Info |
+| FHRC009 | Flow definition missing or not parseable | Warning |
+| FHRC010 | Connection not visible to the signed-in account, so its status is unknown | Unknown |
+| FHRC011 | Repair would change a reference shared by several flows (preflight) | Warning |
+| FHRC013 | Connector bound to an embedded connection instead of a reference | Warning |
 | FHRC014 | Flow uses an inactive connection reference | High |
 | FHRC015 | Connector entry the parser does not recognise | Unknown |
 
-These IDs are reserved for later versions: FHRC004 (connection confirmed unusable), FHRC007 (differs from environment baseline), FHRC010 (health not verifiable), FHRC011 (shared-reference impact) and FHRC012 (connector blocked by DLP policy).
+FHRC012 (connector blocked by DLP policy) is reserved.
+
+## Repair safety model
+
+- **Only two changes are possible.** Set `connectionreference.connectionid`, or turn a cloud flow on or off. Both go through `DataverseRepairGateway`, the only class that writes. Flow definitions are never edited.
+- **Preflight (read-only)** checks each item: same organization as the audit, target still exists, unchanged since the audit, not a no-op, compatible connector, target connection usable, write privilege, and impact on other flows. A failed check **blocks** the item. A required check that couldn't run means **manual intervention required**.
+- **Approval:** nothing is pre-selected. You tick each item and confirm the environment.
+- **Execution:** items run one at a time. Each is re-read and compared with the approved state; if it changed, it's skipped. The write happens once and is then verified by re-reading. If the outcome is unclear the item is marked **Uncertain** and never retried.
+- **Unverified targets:** an option lets items whose target connection couldn't be health-checked become Ready. It's off by default and recorded in the execution report.
+
+## Power Platform sign-in
+
+Connection health and run history use the Power Platform management APIs. These need their own token: the XrmToolBox Dataverse connection can't be reused. Sign-in uses the OAuth device code flow, and tokens are kept **in memory only**. They're discarded on sign-out, on a connection change, and when the tool closes.
+
+- **Settings → Client (application) id.** The default is Microsoft's public Azure PowerShell client, which the Power Apps admin PowerShell module also uses. If your tenant blocks it, register your own public client app with delegated permissions for *PowerApps Service* and *Power Automate*, and enter its id and your tenant.
+- **Settings → Use admin scope** lists every connection in the environment, which requires a Power Platform or environment admin role. Without it, only connections visible to you are checked; the rest are reported as *not visible* (FHRC010).
+
+## Permissions
+
+| Operation | Needs |
+|---|---|
+| Audit | Read: Process (workflow), Connection Reference, Solution, Solution Component, User |
+| Connection health | Power Platform sign-in; admin scope needs a Power Platform or environment admin role |
+| Run history | Power Platform sign-in with access to the flow |
+| Rebind a reference | Write on Connection Reference, plus access to the target connection |
+| Turn a flow on or off | Write on Process, plus ownership or admin rights on the flow, and working connections (to turn on) |
 
 ## Build
 
-Requirements: Windows, Visual Studio 2022 with the *.NET desktop development* workload, the .NET Framework 4.8 targeting pack, and XrmToolBox installed.
+Requirements: Windows, Visual Studio 2022 with the *.NET desktop development* workload, the .NET Framework 4.8 targeting pack, and XrmToolBox.
 
-1. Open `FlowHealthRepairCenter.sln`.
-2. Restore NuGet packages. The plugin references `XrmToolBoxPackage` 1.2025.10.74, which brings XrmToolBox.Extensibility, McTools.Xrm.Connection and the Dataverse SDK.
-3. Build in **Debug**. The build copies `FlowHealthRepairCenter.dll` to `%APPDATA%\MscrmTools\XrmToolBox\Plugins`. Close XrmToolBox first, because it locks plugin DLLs. To use another folder, set `XrmToolBoxPluginsPath` in `Directory.Build.props`.
-4. Start XrmToolBox, open **Flow Health & Repair Center**, connect to an environment, pick a scope and click **Run audit**.
-5. To debug, set the plugin project's debug target to *Executable*, pointing at your `XrmToolBox.exe`, then press F5.
+1. Open `FlowHealthRepairCenter.sln` and restore NuGet packages (`XrmToolBoxPackage` 1.2025.10.74).
+2. Build in **Debug**. The build copies `FlowHealthRepairCenter.dll` to `%APPDATA%\MscrmTools\XrmToolBox\Plugins`. Close XrmToolBox first. To use another folder, set `XrmToolBoxPluginsPath` in `Directory.Build.props`.
+3. Start XrmToolBox and open **Flow Health & Repair Center**.
 
-Only `FlowHealthRepairCenter.dll` needs deploying. Everything else it uses ships with XrmToolBox.
+Only `FlowHealthRepairCenter.dll` needs deploying. Everything else it uses ships with XrmToolBox. Every CI run also publishes the built DLL as a build artifact.
 
-Run the tests with Test Explorer or `dotnet test`. They cover the definition parser, every audit rule and CSV/JSON export, and need no Dataverse connection.
-
-## Required privileges
-
-The connected user needs read access to Process (`workflow`), Connection Reference, Solution, Solution Component and User. System Customizer or System Administrator covers this. Flows that the user can't read are reported as *definition could not be retrieved*, not as healthy.
+Tests: `dotnet test` or Test Explorer. 80 xUnit tests cover the parser, rules, repair engine, management clients, sign-in, compare and reports, without needing Dataverse. Manual and release testing is described in **[docs/TEST-PLAN.md](docs/TEST-PLAN.md)**.
 
 ## Project layout
 
 ```
 src/FlowHealthRepairCenter/
   FlowHealthPlugin.cs          XrmToolBox entry point (MEF export + metadata)
-  UI/                          Audit screen (WinForms, built in code), grid rows
-  Core/Models/                 Flow, reference, finding and snapshot models
+  Core/Models/                 Flows, references, findings, snapshot, connection health
   Core/Parsing/                Flow definition (clientdata) parser
-  Core/Audit/                  Audit engine, context and rules
-  Dataverse/                   Paged read-only repositories and the audit service
-  Reporting/                   CSV / JSON export with formula-injection protection
-tests/FlowHealthRepairCenter.Tests/   xUnit tests (no Dataverse needed)
+  Core/Audit/                  Audit engine and rules
+  Core/Repair/                 Planner, preflight, executor, gateway interface
+  Core/Compare/                Snapshot comparer
+  Dataverse/                   Read-only repositories, audit service, repair gateway (the only writer)
+  Management/                  Device code sign-in, retrying HTTP client, connections and runs APIs
+  Reporting/                   CSV / JSON export and snapshot import
+  UI/                          Control (partial classes per area), dialogs, settings, grid rows
+tests/FlowHealthRepairCenter.Tests/   xUnit tests with in-memory gateway and HTTP fakes
+docs/TEST-PLAN.md              Test plan
 ```
 
-The plugin ships as a single assembly on purpose. A separate Core assembly would have to be deployed and resolved alongside other XrmToolBox tools, so instead it's kept apart by namespace. Rules and the parser don't depend on WinForms or the Dataverse SDK.
+## Known limitations
 
-## Roadmap
-
-- **v0.2:** connection-health adapter (Power Automate management API with MSAL), "open in Power Automate" links, saved settings.
-- **v0.3:** repair planning (dry run, impact on shared references, approval) and safe connection-reference rebinding with verification and an execution report.
-- **v0.4:** comparison between environments (DEV / UAT / PROD) and a baseline file.
-
-Changing which reference a flow uses (editing the definition) stays out of scope until there is a supported API for it.
+- Canvas apps that use a connection reference aren't analysed. Preflight states this.
+- Changing *which* reference a flow uses requires editing the flow definition, which the tool doesn't do.
+- The Power Apps / Power Automate management endpoints used for health and run history aren't formally versioned for third-party use. If they fail, health is reported as *Not checked*.
+- Connection-reference changes reach flows asynchronously. The tool verifies the reference row; confirm in run history that the flow runs.
 
 ## Publishing to XrmToolBox
 
-Pack the plugin as a NuGet package that follows the XrmToolBox tool guidelines (tag `XrmToolBox`, dependency on `XrmToolBox` with a minimum version, plugin DLL under `lib/net48/Plugins`). Publish it to nuget.org and submit it through the XrmToolBox tool library. Before submitting, replace the `ExportMetadata` icons if you want your own branding. You can also add `IGitHubPlugin` and `IHelpPlugin` to the control once the repository is public.
+Pack the DLL as a NuGet package that follows the XrmToolBox tool guidelines (tag `XrmToolBox`, dependency on `XrmToolBox`, DLL under `lib/net48/Plugins`). Publish it to nuget.org and submit it through the XrmToolBox tool library.
 
 ## License
 
