@@ -1,11 +1,23 @@
 using System;
 using System.Collections.Generic;
+using Newtonsoft.Json;
 
 namespace FlowHealthRepairCenter.Core.Models
 {
-    /// <summary>Immutable result of one audit run. Everything the UI and reports show comes from here.</summary>
+    /// <summary>
+    /// Result of one audit run. Everything the UI, reports, repair plans and comparisons use comes
+    /// from here. Treated as immutable once the audit has finished.
+    /// </summary>
     public sealed class AuditSnapshot
     {
+        [JsonConstructor]
+        private AuditSnapshot()
+        {
+            Flows = new List<FlowInventoryItem>();
+            ConnectionReferences = new List<ConnectionReferenceInfo>();
+            Findings = new List<AuditFinding>();
+        }
+
         public AuditSnapshot(
             string environmentName,
             string environmentUrl,
@@ -26,15 +38,30 @@ namespace FlowHealthRepairCenter.Core.Models
             Findings = findings ?? new List<AuditFinding>();
         }
 
-        public Guid SnapshotId { get; private set; }
-        public DateTime CapturedOnUtc { get; private set; }
-        public string EnvironmentName { get; private set; }
-        public string EnvironmentUrl { get; private set; }
-        public string ScopeDescription { get; private set; }
-        public string ToolVersion { get; private set; }
+        [JsonProperty] public Guid SnapshotId { get; private set; }
+        [JsonProperty] public DateTime CapturedOnUtc { get; private set; }
+        [JsonProperty] public string EnvironmentName { get; private set; }
+        [JsonProperty] public string EnvironmentUrl { get; private set; }
+        [JsonProperty] public string ScopeDescription { get; private set; }
+        [JsonProperty] public string ToolVersion { get; private set; }
 
-        public IReadOnlyList<FlowInventoryItem> Flows { get; private set; }
-        public IReadOnlyList<ConnectionReferenceInfo> ConnectionReferences { get; private set; }
-        public IReadOnlyList<AuditFinding> Findings { get; private set; }
+        /// <summary>Dataverse organization id. Repair plans are only valid for this organization.</summary>
+        public Guid OrganizationId { get; set; }
+
+        /// <summary>Power Platform environment id (used by the management APIs). May be empty.</summary>
+        public string EnvironmentId { get; set; }
+
+        /// <summary>Unique name of the audited solution, or null for every cloud flow.</summary>
+        public string SolutionUniqueName { get; set; }
+
+        /// <summary>True when connection health was checked through the management API.</summary>
+        public bool ConnectionHealthChecked { get; set; }
+
+        /// <summary>How the health check ran, or why it did not.</summary>
+        public string ConnectionHealthNote { get; set; }
+
+        [JsonProperty] public IReadOnlyList<FlowInventoryItem> Flows { get; private set; }
+        [JsonProperty] public IReadOnlyList<ConnectionReferenceInfo> ConnectionReferences { get; private set; }
+        [JsonProperty] public IReadOnlyList<AuditFinding> Findings { get; private set; }
     }
 }

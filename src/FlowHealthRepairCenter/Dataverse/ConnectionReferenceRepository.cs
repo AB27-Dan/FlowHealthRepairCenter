@@ -34,7 +34,8 @@ namespace FlowHealthRepairCenter.Dataverse
                     "connectorid",
                     "connectionid",
                     "statecode",
-                    "ismanaged")
+                    "ismanaged",
+                    "modifiedon")
             };
             query.AddOrder("connectionreferencelogicalname", OrderType.Ascending);
 
@@ -54,7 +55,9 @@ namespace FlowHealthRepairCenter.Dataverse
                 ConnectorId = entity.GetAttributeValue<string>("connectorid"),
                 ConnectionId = entity.GetAttributeValue<string>("connectionid"),
                 IsActive = !state.HasValue || state.Value == 0,
-                IsManaged = entity.GetAttributeValue<bool>("ismanaged")
+                IsManaged = entity.GetAttributeValue<bool>("ismanaged"),
+                ModifiedOn = entity.GetAttributeValue<DateTime?>("modifiedon"),
+                RowVersion = entity.RowVersion
             };
         }
     }

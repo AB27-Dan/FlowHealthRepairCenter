@@ -1,15 +1,15 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Drawing;
 using System.Linq;
-using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
+using FlowHealthRepairCenter.Core.Compare;
 using FlowHealthRepairCenter.Core.Models;
+using FlowHealthRepairCenter.Core.Repair;
 using FlowHealthRepairCenter.Dataverse;
-using FlowHealthRepairCenter.Reporting;
+using FlowHealthRepairCenter.Management;
 using McTools.Xrm.Connection;
 using Microsoft.Xrm.Sdk;
 using XrmToolBox.Extensibility;
@@ -18,11 +18,12 @@ using Label = System.Windows.Forms.Label;
 namespace FlowHealthRepairCenter.UI
 {
     /// <summary>
-    /// Audit screen. The layout is built in code (no designer file) so that it stays readable in
-    /// source control. All Dataverse calls run in XrmToolBox background workers (WorkAsync);
-    /// this class never writes to Dataverse.
+    /// Main screen. The layout is built in code (FlowHealthControl.Layout.cs) so it stays readable
+    /// in source control. All Dataverse and API calls run in XrmToolBox background workers.
+    /// Only the repair partial (FlowHealthControl.Repair.cs) can write, and only in repair mode,
+    /// after preflight and explicit approval.
     /// </summary>
-    public class FlowHealthControl : PluginControlBase
+    public partial class FlowHealthControl : PluginControlBase
     {
         private const string AllFlowsItem = "(All cloud flows in the environment)";
 
@@ -36,9 +37,16 @@ namespace FlowHealthRepairCenter.UI
         private ToolStripComboBox _cboSeverity;
         private ToolStripButton _btnIssuesOnly;
         private ToolStripDropDownButton _btnExport;
+        private ToolStripDropDownButton _btnSignIn;
+        private ToolStripMenuItem _miSignIn;
+        private ToolStripMenuItem _miSignOut;
+        private ToolStripButton _btnRepairMode;
+        private ToolStripButton _btnSettings;
 
         // Header
         private Label _lblEnvironment;
+        private Label _lblModeBadge;
+        private Label _lblPlatform;
         private Label _mFlows;
         private Label _mFlowsWithIssues;
         private Label _mCritical;
@@ -46,26 +54,70 @@ namespace FlowHealthRepairCenter.UI
         private Label _mWarning;
         private Label _mReferences;
 
-        // Body
+        // Tabs
         private TabControl _tabs;
         private TabPage _tabFlows;
         private TabPage _tabReferences;
         private TabPage _tabFindings;
+        private TabPage _tabRepair;
+        private TabPage _tabExecutions;
+        private TabPage _tabCompare;
+
+        // Flows tab
+        private ToolStripButton _btnPlanTurnOn;
+        private ToolStripButton _btnPlanTurnOff;
+        private ToolStripButton _btnOpenFlow;
         private SplitContainer _flowSplit;
         private SplitContainer _detailSplit;
         private DataGridView _gridFlows;
         private DataGridView _gridFlowConnectors;
         private RichTextBox _txtDetails;
+        private ToolStripButton _btnLoadRuns;
+        private ToolStripLabel _lblRuns;
+        private DataGridView _gridRuns;
+
+        // References tab
+        private ToolStripButton _btnPlanRebind;
         private DataGridView _gridReferences;
+
+        // Findings tab
         private DataGridView _gridFindings;
+
+        // Repair tab
+        private ToolStripButton _btnPreflight;
+        private ToolStripButton _btnExecute;
+        private ToolStripButton _btnRemoveItem;
+        private ToolStripButton _btnClearPlan;
+        private ToolStripButton _btnExportPlan;
+        private ToolStripButton _btnAllowUnverified;
+        private ToolStripLabel _lblPlanSummary;
+        private DataGridView _gridPlan;
+        private RichTextBox _txtPlanDetails;
+
+        // Executions tab
+        private ToolStripComboBox _cboExecutions;
+        private ToolStripButton _btnExportExecJson;
+        private ToolStripButton _btnExportExecCsv;
+        private ToolStripButton _btnRollback;
+        private DataGridView _gridExecution;
+
+        // Compare tab
+        private ToolStripButton _btnLoadBaseline;
+        private ToolStripButton _btnExportDiff;
+        private ToolStripLabel _lblBaseline;
+        private DataGridView _gridDifferences;
 
         // Status
         private ToolStripStatusLabel _lblStatus;
 
+        // State
         private readonly System.Windows.Forms.Timer _searchDebounce = new System.Windows.Forms.Timer { Interval = 250 };
-
+        private readonly Dictionary<string, Font> _detailFonts = new Dictionary<string, Font>();
+        private PluginSettings _settings = new PluginSettings();
+        private EnvironmentIdentity _identity;
         private AuditSnapshot _snapshot;
         private Dictionary<Guid, List<AuditFinding>> _findingsByFlow = new Dictionary<Guid, List<AuditFinding>>();
+        private IReadOnlyList<ConnectionStatusInfo> _knownConnections = new List<ConnectionStatusInfo>();
         private bool _busy;
 
         public FlowHealthControl()
@@ -74,7 +126,10 @@ namespace FlowHealthRepairCenter.UI
             Font = SystemFonts.MessageBoxFont;
             BuildLayout();
             WireEvents();
+            LoadSettings();
             UpdateEnvironmentLabel();
+            UpdatePlatformLabel();
+            UpdateModeBadge();
             UpdateCommandState();
         }
 
@@ -84,37 +139,44 @@ namespace FlowHealthRepairCenter.UI
         {
             base.UpdateConnection(newService, detail, actionName, parameter);
 
-            // A snapshot belongs to one environment. Never show it against another one.
+            // Everything belongs to one environment: never show or reuse it against another one.
             ClearSnapshot();
+            ClearRepairState();
+            ClearComparison();
+            _identity = null;
+            SignOutPlatform(silent: true);
+
             UpdateEnvironmentLabel();
             UpdateCommandState();
 
             if (newService != null)
             {
-                LoadSolutions();
+                LoadEnvironment();
             }
+        }
+
+        public override void ClosingPlugin(PluginCloseInfo info)
+        {
+            SaveSettings();
+            DisposePlatform();
+            base.ClosingPlugin(info);
         }
 
         protected override void OnLoad(EventArgs e)
         {
             base.OnLoad(e);
+
             // SplitterDistance throws if the container is still smaller than the value, so set it only
             // once the control has its real size, and keep the WinForms default otherwise.
-            try
-            {
-                _flowSplit.SplitterDistance = Math.Max(300, (int)(_flowSplit.Width * 0.62));
-                _detailSplit.SplitterDistance = Math.Max(120, (int)(_detailSplit.Height * 0.35));
-            }
-            catch (Exception ex) when (ex is InvalidOperationException || ex is ArgumentOutOfRangeException)
-            {
-            }
+            TrySetSplitter(_flowSplit, 0.6);
+            TrySetSplitter(_detailSplit, 0.35);
         }
 
         #endregion
 
-        #region Commands
+        #region Environment and audit
 
-        private void LoadSolutions()
+        private void LoadEnvironment()
         {
             var service = Service;
             if (service == null || _busy)
@@ -125,41 +187,58 @@ namespace FlowHealthRepairCenter.UI
             SetBusy(true);
             WorkAsync(new WorkAsyncInfo
             {
-                Message = "Loading solutions...",
+                Message = "Reading environment and solutions...",
                 Work = (worker, args) =>
                 {
-                    args.Result = new SolutionRepository(service).GetVisibleSolutions(CancellationToken.None);
+                    var identity = new EnvironmentInfoRepository(service).Get();
+                    var solutions = new SolutionRepository(service).GetVisibleSolutions(CancellationToken.None);
+                    args.Result = Tuple.Create(identity, solutions);
                 },
                 PostWorkCallBack = args =>
                 {
                     SetBusy(false);
                     if (args.Error != null)
                     {
-                        LogError("Loading solutions failed: {0}", args.Error);
-                        SetStatus("Could not load solutions: " + args.Error.Message);
+                        LogError("Loading environment failed: {0}", args.Error);
+                        SetStatus("Could not read the environment: " + args.Error.Message);
                         return;
                     }
 
-                    var previous = _cboSolution.SelectedItem as SolutionSummary;
-                    var solutions = (IReadOnlyList<SolutionSummary>)args.Result;
-
-                    _cboSolution.BeginUpdate();
-                    _cboSolution.Items.Clear();
-                    _cboSolution.Items.Add(AllFlowsItem);
-                    foreach (var solution in solutions)
-                    {
-                        _cboSolution.Items.Add(solution);
-                    }
-                    _cboSolution.EndUpdate();
-
-                    var restore = previous == null
-                        ? null
-                        : solutions.FirstOrDefault(s => s.Id == previous.Id);
-                    _cboSolution.SelectedItem = (object)restore ?? AllFlowsItem;
-
-                    SetStatus(string.Format("{0} solutions loaded. Choose a scope and click Run audit.", solutions.Count));
+                    var result = (Tuple<EnvironmentIdentity, IReadOnlyList<SolutionSummary>>)args.Result;
+                    _identity = result.Item1;
+                    BindSolutions(result.Item2);
+                    UpdateEnvironmentLabel();
+                    UpdatePlatformLabel();
+                    SetStatus(string.Format("{0} solutions loaded. Choose a scope and click Run audit.", result.Item2.Count));
                 }
             });
+        }
+
+        private void BindSolutions(IReadOnlyList<SolutionSummary> solutions)
+        {
+            var previous = _cboSolution.SelectedItem as SolutionSummary;
+            var previousName = previous != null ? previous.UniqueName : _settings.LastSolutionUniqueName;
+
+            _cboSolution.BeginUpdate();
+            _cboSolution.Items.Clear();
+            _cboSolution.Items.Add(AllFlowsItem);
+            foreach (var solution in solutions)
+            {
+                _cboSolution.Items.Add(solution);
+            }
+            _cboSolution.EndUpdate();
+
+            var restore = string.IsNullOrEmpty(previousName)
+                ? null
+                : solutions.FirstOrDefault(s => string.Equals(s.UniqueName, previousName, StringComparison.OrdinalIgnoreCase));
+            _cboSolution.SelectedItem = (object)restore ?? AllFlowsItem;
+        }
+
+        private sealed class AuditWorkResult
+        {
+            public EnvironmentIdentity Identity { get; set; }
+            public AuditSnapshot Snapshot { get; set; }
+            public IReadOnlyList<ConnectionStatusInfo> Connections { get; set; }
         }
 
         private void RunAudit()
@@ -170,12 +249,14 @@ namespace FlowHealthRepairCenter.UI
                 return;
             }
 
-            var request = new AuditRequest
-            {
-                EnvironmentName = EnvironmentDisplayName(),
-                EnvironmentUrl = ConnectionDetail != null ? ConnectionDetail.WebApplicationUrl : null,
-                Solution = _cboSolution.SelectedItem as SolutionSummary
-            };
+            var solution = _cboSolution.SelectedItem as SolutionSummary;
+            _settings.LastSolutionUniqueName = solution != null ? solution.UniqueName : null;
+
+            var healthSource = CreateHealthSource();
+            var adminScope = _settings.UseAdminScope;
+            var environmentName = EnvironmentDisplayName();
+            var environmentUrl = ConnectionDetail != null ? ConnectionDetail.WebApplicationUrl : null;
+            var environmentIdOverride = _settings.EnvironmentIdOverride;
 
             SetBusy(true);
             SetStatus("Running audit (read-only)...");
@@ -186,36 +267,32 @@ namespace FlowHealthRepairCenter.UI
                 IsCancelable = true,
                 Work = (worker, args) =>
                 {
-                    using (var cts = new CancellationTokenSource())
-                    using (new System.Threading.Timer(
-                        _ =>
-                        {
-                            try
-                            {
-                                if (worker.CancellationPending)
-                                {
-                                    cts.Cancel();
-                                }
-                            }
-                            catch (ObjectDisposedException)
-                            {
-                                // Audit already finished.
-                            }
-                        },
-                        null, 200, 200))
+                    RunWithCancellation(worker, args, token =>
                     {
-                        try
+                        var identity = new EnvironmentInfoRepository(service).Get();
+                        var request = new AuditRequest
                         {
-                            args.Result = new FlowAuditService(service).Run(
-                                request,
-                                cts.Token,
-                                (percent, message) => worker.ReportProgress(Math.Max(0, Math.Min(100, percent)), message));
-                        }
-                        catch (OperationCanceledException)
+                            EnvironmentName = environmentName,
+                            EnvironmentUrl = environmentUrl,
+                            OrganizationId = identity.OrganizationId,
+                            EnvironmentId = !string.IsNullOrWhiteSpace(environmentIdOverride) ? environmentIdOverride.Trim() : identity.EnvironmentId,
+                            Solution = solution,
+                            HealthSource = healthSource,
+                            AdminScope = adminScope
+                        };
+
+                        var snapshot = new FlowAuditService(service).Run(
+                            request,
+                            token,
+                            (percent, message) => worker.ReportProgress(Math.Max(0, Math.Min(100, percent)), message));
+
+                        return new AuditWorkResult
                         {
-                            args.Cancel = true;
-                        }
-                    }
+                            Identity = identity,
+                            Snapshot = snapshot,
+                            Connections = request.RetrievedConnections ?? new List<ConnectionStatusInfo>()
+                        };
+                    });
                 },
                 ProgressChanged = args =>
                 {
@@ -243,62 +320,50 @@ namespace FlowHealthRepairCenter.UI
                         return;
                     }
 
-                    _snapshot = (AuditSnapshot)args.Result;
-                    LogInfo("Audit {0} completed: {1} flows, {2} findings.", _snapshot.SnapshotId, _snapshot.Flows.Count, _snapshot.Findings.Count);
+                    var result = (AuditWorkResult)args.Result;
+                    _identity = result.Identity;
+                    _snapshot = result.Snapshot;
+                    _knownConnections = result.Connections;
+                    LogInfo("Audit {0} completed: {1} flows, {2} findings. {3}", _snapshot.SnapshotId, _snapshot.Flows.Count, _snapshot.Findings.Count, _snapshot.ConnectionHealthNote);
+
+                    OnNewSnapshot();
                     BindSnapshot();
+                    RefreshComparison();
                 }
             });
         }
 
-        private void Export(string kind)
+        /// <summary>
+        /// Bridges XrmToolBox's BackgroundWorker cancel button to a CancellationToken and maps
+        /// OperationCanceledException to a cancelled result.
+        /// </summary>
+        private static void RunWithCancellation(System.ComponentModel.BackgroundWorker worker, System.ComponentModel.DoWorkEventArgs args, Func<CancellationToken, object> work)
         {
-            if (_snapshot == null)
-            {
-                return;
-            }
-
-            string filter;
-            string suffix;
-            switch (kind)
-            {
-                case "findings":
-                    filter = "CSV file (*.csv)|*.csv";
-                    suffix = "findings.csv";
-                    break;
-                case "inventory":
-                    filter = "CSV file (*.csv)|*.csv";
-                    suffix = "inventory.csv";
-                    break;
-                default:
-                    filter = "JSON file (*.json)|*.json";
-                    suffix = "snapshot.json";
-                    break;
-            }
-
-            using (var dialog = new SaveFileDialog
-            {
-                Filter = filter,
-                FileName = string.Format("FHRC_{0}_{1:yyyyMMdd_HHmm}_{2}", SafeFileName(_snapshot.EnvironmentName), _snapshot.CapturedOnUtc, suffix),
-                OverwritePrompt = true
-            })
-            {
-                if (dialog.ShowDialog(this) != DialogResult.OK)
+            using (var cts = new CancellationTokenSource())
+            using (new System.Threading.Timer(
+                _ =>
                 {
-                    return;
-                }
-
+                    try
+                    {
+                        if (worker.CancellationPending)
+                        {
+                            cts.Cancel();
+                        }
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        // Work already finished.
+                    }
+                },
+                null, 200, 200))
+            {
                 try
                 {
-                    if (kind == "findings") ReportExporter.WriteFindingsCsv(_snapshot, dialog.FileName);
-                    else if (kind == "inventory") ReportExporter.WriteInventoryCsv(_snapshot, dialog.FileName);
-                    else ReportExporter.WriteSnapshotJson(_snapshot, dialog.FileName);
-
-                    SetStatus("Exported " + dialog.FileName);
+                    args.Result = work(cts.Token);
                 }
-                catch (Exception ex)
+                catch (OperationCanceledException)
                 {
-                    LogError("Export failed: {0}", ex);
-                    MessageBox.Show(this, ex.Message, "Export failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    args.Cancel = true;
                 }
             }
         }
@@ -317,11 +382,14 @@ namespace FlowHealthRepairCenter.UI
             UpdateMetrics();
             BindReferences();
             ApplyFilters();
+            UpdateEnvironmentLabel();
+            UpdatePlatformLabel();
             UpdateCommandState();
 
             SetStatus(string.Format(
-                "Audit complete ({0}) at {1:HH:mm} UTC: {2} flows, {3} connection references, {4} findings. Connection health is not verified in this version.",
-                _snapshot.ScopeDescription, _snapshot.CapturedOnUtc, _snapshot.Flows.Count, _snapshot.ConnectionReferences.Count, _snapshot.Findings.Count));
+                "Audit complete ({0}) at {1:HH:mm} UTC: {2} flows, {3} connection references, {4} findings. Connection health: {5}",
+                _snapshot.ScopeDescription, _snapshot.CapturedOnUtc, _snapshot.Flows.Count, _snapshot.ConnectionReferences.Count,
+                _snapshot.Findings.Count, _snapshot.ConnectionHealthNote));
         }
 
         private void ApplyFilters()
@@ -335,14 +403,10 @@ namespace FlowHealthRepairCenter.UI
             var minSeverity = SelectedMinimumSeverity();
             var issuesOnly = _btnIssuesOnly.Checked;
 
-            // Flows
             var flowRows = new List<FlowRow>();
             foreach (var flow in _snapshot.Flows)
             {
-                List<AuditFinding> findings;
-                _findingsByFlow.TryGetValue(flow.WorkflowId, out findings);
-                findings = findings ?? new List<AuditFinding>();
-
+                var findings = FindingsFor(flow.WorkflowId);
                 var worst = findings.Count > 0 ? findings.Max(f => f.Severity) : (Severity?)null;
 
                 if (issuesOnly && (!worst.HasValue || worst.Value == Severity.Info)) continue;
@@ -365,7 +429,8 @@ namespace FlowHealthRepairCenter.UI
                 });
             }
 
-            var selectedId = SelectedFlow() != null ? SelectedFlow().WorkflowId : (Guid?)null;
+            var selected = SelectedFlow();
+            var selectedId = selected != null ? selected.WorkflowId : (Guid?)null;
             _gridFlows.DataSource = new SortableBindingList<FlowRow>(
                 flowRows.OrderByDescending(r => r.HealthRank).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase));
             Weights(_gridFlows, new Dictionary<string, float>
@@ -375,7 +440,6 @@ namespace FlowHealthRepairCenter.UI
             });
             ReselectFlow(selectedId);
 
-            // Findings
             var findingRows = _snapshot.Findings
                 .Where(f => !minSeverity.HasValue || f.Severity >= minSeverity.Value)
                 .Where(f => !issuesOnly || f.Severity > Severity.Info)
@@ -421,6 +485,7 @@ namespace FlowHealthRepairCenter.UI
                 usage.TryGetValue(r.LogicalName ?? string.Empty, out count);
                 return new ReferenceRow
                 {
+                    Reference = r,
                     LogicalName = r.LogicalName,
                     DisplayName = r.DisplayName,
                     Connector = r.ConnectorName,
@@ -428,15 +493,17 @@ namespace FlowHealthRepairCenter.UI
                     Active = r.IsActive ? "Yes" : "No",
                     Managed = r.IsManaged ? "Yes" : "No",
                     UsedBy = count,
-                    Health = r.IsBound ? "Not checked" : "No connection"
+                    Health = HealthText(r),
+                    HealthRank = HealthRank(r),
+                    HealthDetail = r.HealthDetail
                 };
             }).ToList();
 
             _gridReferences.DataSource = new SortableBindingList<ReferenceRow>(rows);
             Weights(_gridReferences, new Dictionary<string, float>
             {
-                { "LogicalName", 26 }, { "DisplayName", 22 }, { "Connector", 18 }, { "Bound", 8 },
-                { "Active", 6 }, { "Managed", 7 }, { "UsedBy", 8 }, { "Health", 10 }
+                { "LogicalName", 24 }, { "DisplayName", 18 }, { "Connector", 15 }, { "Bound", 7 },
+                { "Active", 6 }, { "Managed", 7 }, { "UsedBy", 7 }, { "Health", 10 }, { "HealthDetail", 18 }
             });
             _tabReferences.Text = string.Format("Connection references ({0})", rows.Count);
         }
@@ -444,10 +511,14 @@ namespace FlowHealthRepairCenter.UI
         private void ShowFlowDetails()
         {
             var flow = SelectedFlow();
+            _gridRuns.DataSource = null;
+            _lblRuns.Text = string.Empty;
+
             if (flow == null || _snapshot == null)
             {
                 _gridFlowConnectors.DataSource = null;
                 _txtDetails.Clear();
+                UpdateCommandState();
                 return;
             }
 
@@ -467,42 +538,43 @@ namespace FlowHealthRepairCenter.UI
                 { "Connector", 28 }, { "Binding", 20 }, { "Reference", 32 }, { "Status", 20 }
             });
 
-            List<AuditFinding> findings;
-            _findingsByFlow.TryGetValue(flow.WorkflowId, out findings);
-            findings = findings ?? new List<AuditFinding>();
+            var findings = FindingsFor(flow.WorkflowId);
 
             _txtDetails.SuspendLayout();
             _txtDetails.Clear();
-            AppendLine(flow.Name, bold: true, size: 1.15f);
-            AppendLine(string.Format("Id: {0}", flow.WorkflowId));
-            AppendLine(string.Format("State: {0}    Owner: {1}{2} ({3})", flow.State, flow.OwnerName, flow.OwnerIsDisabled == true ? " [disabled]" : string.Empty, flow.OwnerType));
-            AppendLine(string.Format("Solutions: {0}", flow.Solutions.Count > 0 ? string.Join(", ", flow.Solutions) : "(none besides Default)"));
-            AppendLine(string.Format("Managed: {0}    Modified: {1}", flow.IsManaged ? "Yes" : "No", flow.ModifiedOn.HasValue ? flow.ModifiedOn.Value.ToLocalTime().ToString("g") : "-"));
-            AppendLine(string.Empty);
+            AppendLine(_txtDetails, flow.Name, bold: true, size: 1.15f);
+            AppendLine(_txtDetails, string.Format("Id: {0}", flow.WorkflowId));
+            AppendLine(_txtDetails, string.Format("State: {0}    Owner: {1}{2} ({3})", flow.State, flow.OwnerName, flow.OwnerIsDisabled == true ? " [disabled]" : string.Empty, flow.OwnerType));
+            AppendLine(_txtDetails, string.Format("Solutions: {0}", flow.Solutions.Count > 0 ? string.Join(", ", flow.Solutions) : "(none besides Default)"));
+            AppendLine(_txtDetails, string.Format("Managed: {0}    Modified: {1}", flow.IsManaged ? "Yes" : "No", flow.ModifiedOn.HasValue ? flow.ModifiedOn.Value.ToLocalTime().ToString("g") : "-"));
+            AppendLine(_txtDetails, string.Empty);
 
             if (findings.Count == 0)
             {
-                AppendLine("No findings. Note: connection health (whether each connection still works) is not verified in this version.", italic: true);
+                AppendLine(_txtDetails, _snapshot.ConnectionHealthChecked
+                    ? "No findings."
+                    : "No findings. Connection health was not checked (sign in to Power Platform and re-run the audit).", italic: true);
             }
 
             foreach (var finding in findings.OrderByDescending(f => f.Severity))
             {
-                AppendLine(string.Format("[{0}] {1} - {2} ({3})", finding.Severity, finding.RuleId, finding.Title, finding.Status), bold: true, color: SeverityTextColor(finding.Severity));
-                AppendLine(finding.Description);
+                AppendLine(_txtDetails, string.Format("[{0}] {1} - {2} ({3})", finding.Severity, finding.RuleId, finding.Title, finding.Status), bold: true, color: SeverityTextColor(finding.Severity));
+                AppendLine(_txtDetails, finding.Description);
                 if (!string.IsNullOrEmpty(finding.RecommendedAction))
                 {
-                    AppendLine("Recommended: " + finding.RecommendedAction);
+                    AppendLine(_txtDetails, "Recommended: " + finding.RecommendedAction);
                 }
                 if (finding.Evidence.Count > 0)
                 {
-                    AppendLine("Evidence: " + string.Join("; ", finding.Evidence.Select(kv => kv.Key + " = " + kv.Value)), color: SystemColors.GrayText);
+                    AppendLine(_txtDetails, "Evidence: " + string.Join("; ", finding.Evidence.Select(kv => kv.Key + " = " + kv.Value)), color: SystemColors.GrayText);
                 }
-                AppendLine(string.Empty);
+                AppendLine(_txtDetails, string.Empty);
             }
 
             _txtDetails.SelectionStart = 0;
             _txtDetails.ScrollToCaret();
             _txtDetails.ResumeLayout();
+            UpdateCommandState();
         }
 
         private string DescribeUsage(FlowReferenceUsage usage)
@@ -510,9 +582,7 @@ namespace FlowHealthRepairCenter.UI
             if (usage.Kind == ReferenceUsageKind.EmbeddedConnection) return "Not portable";
             if (usage.Kind == ReferenceUsageKind.Unknown) return "Not checked";
 
-            var reference = _snapshot.ConnectionReferences.FirstOrDefault(r =>
-                string.Equals(r.LogicalName, usage.ConnectionReferenceLogicalName, StringComparison.OrdinalIgnoreCase));
-
+            var reference = FindReference(usage.ConnectionReferenceLogicalName);
             if (reference == null) return "Missing reference";
             if (!reference.IsActive) return "Reference inactive";
             if (!reference.IsBound) return "No connection";
@@ -522,7 +592,14 @@ namespace FlowHealthRepairCenter.UI
                 return "Connector mismatch";
             }
 
-            return "Bound (not verified)";
+            switch (reference.HealthState)
+            {
+                case ConnectionHealthState.Connected: return "Connected";
+                case ConnectionHealthState.Error: return "Connection error";
+                case ConnectionHealthState.NotFound: return "Connection deleted";
+                case ConnectionHealthState.NotVisible: return "Bound (not visible)";
+                default: return "Bound (not verified)";
+            }
         }
 
         private void UpdateMetrics()
@@ -540,11 +617,13 @@ namespace FlowHealthRepairCenter.UI
         private void ClearSnapshot()
         {
             _snapshot = null;
+            _knownConnections = new List<ConnectionStatusInfo>();
             _findingsByFlow = new Dictionary<Guid, List<AuditFinding>>();
             _gridFlows.DataSource = null;
             _gridFlowConnectors.DataSource = null;
             _gridReferences.DataSource = null;
             _gridFindings.DataSource = null;
+            _gridRuns.DataSource = null;
             _txtDetails.Clear();
 
             foreach (var metric in new[] { _mFlows, _mFlowsWithIssues, _mCritical, _mHigh, _mWarning, _mReferences })
@@ -560,6 +639,44 @@ namespace FlowHealthRepairCenter.UI
         #endregion
 
         #region Helpers
+
+        private List<AuditFinding> FindingsFor(Guid workflowId)
+        {
+            List<AuditFinding> findings;
+            return _findingsByFlow.TryGetValue(workflowId, out findings) ? findings : new List<AuditFinding>();
+        }
+
+        private ConnectionReferenceInfo FindReference(string logicalName)
+        {
+            if (_snapshot == null || string.IsNullOrEmpty(logicalName)) return null;
+            return _snapshot.ConnectionReferences.FirstOrDefault(r => string.Equals(r.LogicalName, logicalName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static string HealthText(ConnectionReferenceInfo reference)
+        {
+            if (!reference.IsBound) return "No connection";
+            switch (reference.HealthState)
+            {
+                case ConnectionHealthState.Connected: return "Connected";
+                case ConnectionHealthState.Error: return "Error";
+                case ConnectionHealthState.NotFound: return "Not found";
+                case ConnectionHealthState.NotVisible: return "Not visible";
+                default: return "Not checked";
+            }
+        }
+
+        private static int HealthRank(ConnectionReferenceInfo reference)
+        {
+            if (!reference.IsBound) return 4;
+            switch (reference.HealthState)
+            {
+                case ConnectionHealthState.Error:
+                case ConnectionHealthState.NotFound: return 5;
+                case ConnectionHealthState.NotVisible: return 2;
+                case ConnectionHealthState.Connected: return 0;
+                default: return 1;
+            }
+        }
 
         private static bool MatchesSearch(FlowInventoryItem flow, string search)
         {
@@ -600,21 +717,37 @@ namespace FlowHealthRepairCenter.UI
             return row != null ? row.Flow : null;
         }
 
+        private List<FlowInventoryItem> SelectedFlows()
+        {
+            return _gridFlows.SelectedRows
+                .Cast<DataGridViewRow>()
+                .Select(r => r.DataBoundItem as FlowRow)
+                .Where(r => r != null)
+                .Select(r => r.Flow)
+                .ToList();
+        }
+
+        private ConnectionReferenceInfo SelectedReference()
+        {
+            if (_gridReferences.CurrentRow == null) return null;
+            var row = _gridReferences.CurrentRow.DataBoundItem as ReferenceRow;
+            return row != null ? row.Reference : null;
+        }
+
         private void ReselectFlow(Guid? workflowId)
         {
-            if (!workflowId.HasValue)
+            if (workflowId.HasValue)
             {
-                ShowFlowDetails();
-                return;
-            }
-
-            foreach (DataGridViewRow row in _gridFlows.Rows)
-            {
-                var item = row.DataBoundItem as FlowRow;
-                if (item != null && item.WorkflowId == workflowId.Value)
+                foreach (DataGridViewRow row in _gridFlows.Rows)
                 {
-                    _gridFlows.CurrentCell = row.Cells[0];
-                    break;
+                    var item = row.DataBoundItem as FlowRow;
+                    if (item != null && item.WorkflowId == workflowId.Value)
+                    {
+                        _gridFlows.ClearSelection();
+                        _gridFlows.CurrentCell = row.Cells[0];
+                        row.Selected = true;
+                        break;
+                    }
                 }
             }
 
@@ -625,7 +758,6 @@ namespace FlowHealthRepairCenter.UI
         {
             if (_btnIssuesOnly.Checked || _cboSeverity.SelectedIndex > 0 || _txtSearch.Text.Length > 0)
             {
-                // Make sure the flow is visible in the flow list.
                 _btnIssuesOnly.Checked = false;
                 _cboSeverity.SelectedIndex = 0;
                 _txtSearch.Text = string.Empty;
@@ -643,12 +775,28 @@ namespace FlowHealthRepairCenter.UI
             return !string.IsNullOrEmpty(detail.OrganizationFriendlyName) ? detail.OrganizationFriendlyName : detail.ConnectionName;
         }
 
+        private string EffectiveEnvironmentId()
+        {
+            if (!string.IsNullOrWhiteSpace(_settings.EnvironmentIdOverride)) return _settings.EnvironmentIdOverride.Trim();
+            if (_snapshot != null && !string.IsNullOrEmpty(_snapshot.EnvironmentId)) return _snapshot.EnvironmentId;
+            return _identity != null ? _identity.EnvironmentId : null;
+        }
+
         private void UpdateEnvironmentLabel()
         {
             var detail = ConnectionDetail;
-            _lblEnvironment.Text = detail == null
-                ? "Not connected"
-                : string.Format("Environment: {0}   {1}", EnvironmentDisplayName(), detail.WebApplicationUrl);
+            if (detail == null)
+            {
+                _lblEnvironment.Text = "Not connected";
+                return;
+            }
+
+            var environmentId = EffectiveEnvironmentId();
+            _lblEnvironment.Text = string.Format(
+                "Environment: {0}   {1}{2}",
+                EnvironmentDisplayName(),
+                detail.WebApplicationUrl,
+                string.IsNullOrEmpty(environmentId) ? string.Empty : "   (" + environmentId + ")");
         }
 
         private void SetBusy(bool busy)
@@ -660,10 +808,21 @@ namespace FlowHealthRepairCenter.UI
         private void UpdateCommandState()
         {
             var connected = Service != null;
+            var hasSnapshot = _snapshot != null;
+
             _btnRunAudit.Enabled = !_busy;
             _btnLoadSolutions.Enabled = !_busy;
             _cboSolution.Enabled = !_busy && connected;
-            _btnExport.Enabled = !_busy && _snapshot != null;
+            _btnExport.Enabled = !_busy && hasSnapshot;
+            _btnSignIn.Enabled = !_busy;
+            _btnSettings.Enabled = !_busy;
+            _btnRepairMode.Enabled = !_busy;
+
+            _btnOpenFlow.Enabled = SelectedFlow() != null && !string.IsNullOrEmpty(EffectiveEnvironmentId());
+            _btnLoadRuns.Enabled = !_busy && SelectedFlow() != null && IsSignedIn();
+
+            UpdateRepairCommandState();
+            UpdateCompareCommandState();
         }
 
         private void SetStatus(string text)
@@ -671,45 +830,64 @@ namespace FlowHealthRepairCenter.UI
             _lblStatus.Text = text;
         }
 
-        private void AppendLine(string text, bool bold = false, bool italic = false, float size = 1f, Color? color = null)
+        private void AppendLine(RichTextBox box, string text, bool bold = false, bool italic = false, float size = 1f, Color? color = null)
         {
             var style = FontStyle.Regular;
             if (bold) style |= FontStyle.Bold;
             if (italic) style |= FontStyle.Italic;
 
-            _txtDetails.SelectionStart = _txtDetails.TextLength;
-            _txtDetails.SelectionLength = 0;
-            _txtDetails.SelectionFont = DetailFont(style, size);
-            _txtDetails.SelectionColor = color ?? _txtDetails.ForeColor;
-            _txtDetails.AppendText(text + Environment.NewLine);
+            box.SelectionStart = box.TextLength;
+            box.SelectionLength = 0;
+            box.SelectionFont = DetailFont(box, style, size);
+            box.SelectionColor = color ?? box.ForeColor;
+            box.AppendText((text ?? string.Empty) + Environment.NewLine);
         }
 
-        private readonly Dictionary<string, Font> _detailFonts = new Dictionary<string, Font>();
-
         /// <summary>Fonts are cached: creating a new Font per line would leak GDI handles.</summary>
-        private Font DetailFont(FontStyle style, float size)
+        private Font DetailFont(Control owner, FontStyle style, float size)
         {
-            var key = style + "|" + size.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var key = owner.Font.Name + "|" + style + "|" + size.ToString(System.Globalization.CultureInfo.InvariantCulture);
             Font font;
             if (!_detailFonts.TryGetValue(key, out font))
             {
-                font = new Font(_txtDetails.Font.FontFamily, _txtDetails.Font.Size * size, style);
+                font = new Font(owner.Font.FontFamily, owner.Font.Size * size, style);
                 _detailFonts.Add(key, font);
             }
             return font;
         }
 
-        private static Color SeverityBackColor(string severity)
+        private static Color StatusBackColor(string value)
         {
-            switch (severity)
+            switch (value)
             {
-                case "Critical": return Color.FromArgb(248, 215, 218);
-                case "High": return Color.FromArgb(252, 229, 205);
-                case "Warning": return Color.FromArgb(255, 243, 205);
-                case "Unknown": return Color.FromArgb(226, 227, 229);
-                case "Info": return Color.FromArgb(217, 237, 247);
-                case "No findings": return Color.FromArgb(212, 237, 218);
-                default: return Color.Empty;
+                case "Critical":
+                case "Blocked":
+                case "Failed":
+                case "Error":
+                case "Not found":
+                    return Color.FromArgb(248, 215, 218);
+                case "High":
+                case "No connection":
+                    return Color.FromArgb(252, 229, 205);
+                case "Warning":
+                case "ManualInterventionRequired":
+                case "Uncertain":
+                    return Color.FromArgb(255, 243, 205);
+                case "Unknown":
+                case "Skipped":
+                case "Not visible":
+                case "Not checked":
+                    return Color.FromArgb(226, 227, 229);
+                case "Info":
+                case "Planned":
+                    return Color.FromArgb(217, 237, 247);
+                case "No findings":
+                case "Ready":
+                case "Succeeded":
+                case "Connected":
+                    return Color.FromArgb(212, 237, 218);
+                default:
+                    return Color.Empty;
             }
         }
 
@@ -750,6 +928,68 @@ namespace FlowHealthRepairCenter.UI
             }
         }
 
+        private static void TrySetSplitter(SplitContainer split, double ratio)
+        {
+            try
+            {
+                var size = split.Orientation == Orientation.Vertical ? split.Width : split.Height;
+                split.SplitterDistance = Math.Max(split.Panel1MinSize, (int)(size * ratio));
+            }
+            catch (Exception ex) when (ex is InvalidOperationException || ex is ArgumentOutOfRangeException)
+            {
+            }
+        }
+
+        private string SaveFile(string filter, string suggestedName)
+        {
+            using (var dialog = new SaveFileDialog { Filter = filter, FileName = suggestedName, OverwritePrompt = true })
+            {
+                return dialog.ShowDialog(this) == DialogResult.OK ? dialog.FileName : null;
+            }
+        }
+
+        private void ExportWith(string filter, string suggestedName, Action<string> write)
+        {
+            var path = SaveFile(filter, suggestedName);
+            if (path == null)
+            {
+                return;
+            }
+
+            try
+            {
+                write(path);
+                SetStatus("Exported " + path);
+            }
+            catch (Exception ex)
+            {
+                LogError("Export failed: {0}", ex);
+                MessageBox.Show(this, ex.Message, "Export failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void Export(string kind)
+        {
+            if (_snapshot == null)
+            {
+                return;
+            }
+
+            var prefix = string.Format("FHRC_{0}_{1:yyyyMMdd_HHmm}_", SafeFileName(_snapshot.EnvironmentName), _snapshot.CapturedOnUtc);
+            switch (kind)
+            {
+                case "findings":
+                    ExportWith("CSV file (*.csv)|*.csv", prefix + "findings.csv", p => Reporting.ReportExporter.WriteFindingsCsv(_snapshot, p));
+                    break;
+                case "inventory":
+                    ExportWith("CSV file (*.csv)|*.csv", prefix + "inventory.csv", p => Reporting.ReportExporter.WriteInventoryCsv(_snapshot, p));
+                    break;
+                default:
+                    ExportWith("JSON file (*.json)|*.json", prefix + "snapshot.json", p => Reporting.ReportExporter.WriteSnapshotJson(_snapshot, p));
+                    break;
+            }
+        }
+
         private sealed class SeverityFilterItem
         {
             public SeverityFilterItem(string text, Severity? minimum)
@@ -764,260 +1004,6 @@ namespace FlowHealthRepairCenter.UI
             public override string ToString()
             {
                 return Text;
-            }
-        }
-
-        #endregion
-
-        #region Layout
-
-        private void BuildLayout()
-        {
-            SuspendLayout();
-
-            // ---- Toolbar
-            _toolStrip = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Padding = new Padding(4, 2, 4, 2) };
-            _btnClose = new ToolStripButton("Close") { ToolTipText = "Close this tool" };
-            _cboSolution = new ToolStripComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AutoSize = false, Width = 300, ToolTipText = "Audit scope" };
-            _cboSolution.Items.Add(AllFlowsItem);
-            _cboSolution.SelectedIndex = 0;
-            _btnLoadSolutions = new ToolStripButton("Reload solutions");
-            _btnRunAudit = new ToolStripButton("Run audit") { Font = new Font(_toolStrip.Font, FontStyle.Bold), ToolTipText = "Read-only: nothing is changed in the environment" };
-            _txtSearch = new ToolStripTextBox { AutoSize = false, Width = 200, ToolTipText = "Search flow, owner, solution, connector or reference" };
-            _cboSeverity = new ToolStripComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AutoSize = false, Width = 150 };
-            _cboSeverity.Items.AddRange(new object[]
-            {
-                new SeverityFilterItem("All severities", null),
-                new SeverityFilterItem("Critical only", Severity.Critical),
-                new SeverityFilterItem("High or worse", Severity.High),
-                new SeverityFilterItem("Warning or worse", Severity.Warning),
-                new SeverityFilterItem("Unknown or worse", Severity.Unknown)
-            });
-            _cboSeverity.SelectedIndex = 0;
-            _btnIssuesOnly = new ToolStripButton("Issues only") { CheckOnClick = true, ToolTipText = "Hide flows with no findings or only informational findings" };
-            _btnExport = new ToolStripDropDownButton("Export");
-            _btnExport.DropDownItems.Add("Findings (CSV)...", null, (s, e) => Export("findings"));
-            _btnExport.DropDownItems.Add("Flow inventory (CSV)...", null, (s, e) => Export("inventory"));
-            _btnExport.DropDownItems.Add("Audit snapshot (JSON)...", null, (s, e) => Export("snapshot"));
-
-            _toolStrip.Items.AddRange(new ToolStripItem[]
-            {
-                _btnClose,
-                new ToolStripSeparator(),
-                new ToolStripLabel("Scope:"),
-                _cboSolution,
-                _btnLoadSolutions,
-                new ToolStripSeparator(),
-                _btnRunAudit,
-                new ToolStripSeparator(),
-                new ToolStripLabel("Search:"),
-                _txtSearch,
-                _cboSeverity,
-                _btnIssuesOnly,
-                new ToolStripSeparator(),
-                _btnExport
-            });
-
-            // ---- Header (environment + metrics)
-            var header = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Top,
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                WrapContents = true,
-                Padding = new Padding(6, 6, 6, 2)
-            };
-            _lblEnvironment = new Label { AutoSize = true, Margin = new Padding(2, 6, 12, 2), Font = new Font(Font, FontStyle.Bold) };
-            var readOnlyBadge = new Label
-            {
-                AutoSize = true,
-                Text = "READ-ONLY",
-                BackColor = Color.FromArgb(0, 102, 204),
-                ForeColor = Color.White,
-                Padding = new Padding(6, 2, 6, 2),
-                Margin = new Padding(2, 4, 16, 2)
-            };
-            header.Controls.Add(_lblEnvironment);
-            header.Controls.Add(readOnlyBadge);
-            header.Controls.Add(_mFlows = Metric("Flows"));
-            header.Controls.Add(_mFlowsWithIssues = Metric("Flows with issues"));
-            header.Controls.Add(_mCritical = Metric("Critical", Color.FromArgb(248, 215, 218)));
-            header.Controls.Add(_mHigh = Metric("High", Color.FromArgb(252, 229, 205)));
-            header.Controls.Add(_mWarning = Metric("Warnings", Color.FromArgb(255, 243, 205)));
-            header.Controls.Add(_mReferences = Metric("Connection references"));
-
-            // ---- Tabs
-            _tabs = new TabControl { Dock = DockStyle.Fill };
-            _tabFlows = new TabPage("Flows");
-            _tabReferences = new TabPage("Connection references");
-            _tabFindings = new TabPage("Findings");
-            _tabs.TabPages.AddRange(new[] { _tabFlows, _tabReferences, _tabFindings });
-
-            // Flows tab: list on the left, details on the right
-            _gridFlows = CreateGrid();
-            _gridFlowConnectors = CreateGrid();
-            _txtDetails = new RichTextBox
-            {
-                Dock = DockStyle.Fill,
-                ReadOnly = true,
-                BorderStyle = BorderStyle.None,
-                BackColor = SystemColors.Window,
-                DetectUrls = false,
-                WordWrap = true
-            };
-
-            _detailSplit = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal };
-            var detailSplit = _detailSplit;
-            detailSplit.Panel1.Controls.Add(_gridFlowConnectors);
-            detailSplit.Panel1.Controls.Add(SectionLabel("Connectors used by the selected flow"));
-            detailSplit.Panel2.Controls.Add(_txtDetails);
-            detailSplit.Panel2.Controls.Add(SectionLabel("Findings and evidence"));
-
-            _flowSplit = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical };
-            _flowSplit.Panel1.Controls.Add(_gridFlows);
-            _flowSplit.Panel2.Controls.Add(detailSplit);
-            _tabFlows.Controls.Add(_flowSplit);
-
-            _gridReferences = CreateGrid();
-            _tabReferences.Controls.Add(_gridReferences);
-
-            _gridFindings = CreateGrid();
-            _tabFindings.Controls.Add(_gridFindings);
-
-            // ---- Status bar
-            var statusStrip = new StatusStrip();
-            _lblStatus = new ToolStripStatusLabel("Connect to an environment, choose a scope and click Run audit.") { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
-            statusStrip.Items.Add(_lblStatus);
-
-            // Docking order: the Fill control is added first, then edges (last added docks first).
-            Controls.Add(_tabs);
-            Controls.Add(header);
-            Controls.Add(_toolStrip);
-            Controls.Add(statusStrip);
-
-            Size = new Size(1200, 750);
-            ResumeLayout(true);
-        }
-
-        private Label Metric(string name, Color? back = null)
-        {
-            return new Label
-            {
-                AutoSize = true,
-                Tag = name,
-                Text = name + ": -",
-                BackColor = back ?? Color.FromArgb(235, 238, 242),
-                Padding = new Padding(8, 3, 8, 3),
-                Margin = new Padding(2, 3, 6, 3)
-            };
-        }
-
-        private Label SectionLabel(string text)
-        {
-            return new Label
-            {
-                Text = text,
-                Dock = DockStyle.Top,
-                Height = 22,
-                TextAlign = ContentAlignment.MiddleLeft,
-                Padding = new Padding(4, 0, 0, 0),
-                Font = new Font(Font, FontStyle.Bold),
-                BackColor = SystemColors.ControlLight
-            };
-        }
-
-        private static DataGridView CreateGrid()
-        {
-            var grid = new DataGridView
-            {
-                Dock = DockStyle.Fill,
-                ReadOnly = true,
-                AllowUserToAddRows = false,
-                AllowUserToDeleteRows = false,
-                AllowUserToResizeRows = false,
-                SelectionMode = DataGridViewSelectionMode.FullRowSelect,
-                MultiSelect = false,
-                RowHeadersVisible = false,
-                AutoGenerateColumns = true,
-                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
-                BackgroundColor = SystemColors.Window,
-                BorderStyle = BorderStyle.None,
-                CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal,
-                ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize
-            };
-
-            // Double buffering keeps large grids from flickering while scrolling.
-            var property = typeof(DataGridView).GetProperty("DoubleBuffered", BindingFlags.Instance | BindingFlags.NonPublic);
-            if (property != null)
-            {
-                property.SetValue(grid, true, null);
-            }
-
-            return grid;
-        }
-
-        private void WireEvents()
-        {
-            _btnClose.Click += (s, e) => CloseTool();
-            _btnLoadSolutions.Click += (s, e) => ExecuteMethod(LoadSolutions);
-            _btnRunAudit.Click += (s, e) => ExecuteMethod(RunAudit);
-
-            _txtSearch.TextChanged += (s, e) =>
-            {
-                _searchDebounce.Stop();
-                _searchDebounce.Start();
-            };
-            _searchDebounce.Tick += (s, e) =>
-            {
-                _searchDebounce.Stop();
-                ApplyFilters();
-            };
-            _cboSeverity.SelectedIndexChanged += (s, e) => ApplyFilters();
-            _btnIssuesOnly.CheckedChanged += (s, e) => ApplyFilters();
-
-            _gridFlows.SelectionChanged += (s, e) => ShowFlowDetails();
-            _gridFlows.CellFormatting += (s, e) => ColorSeverityCell(_gridFlows, e, "Health");
-            _gridFindings.CellFormatting += (s, e) => ColorSeverityCell(_gridFindings, e, "Severity");
-            _gridFindings.CellDoubleClick += (s, e) =>
-            {
-                if (e.RowIndex < 0) return;
-                var row = _gridFindings.Rows[e.RowIndex].DataBoundItem as FindingRow;
-                if (row != null && row.Finding.WorkflowId.HasValue)
-                {
-                    GoToFlow(row.Finding.WorkflowId.Value);
-                }
-            };
-            _gridReferences.CellFormatting += (s, e) =>
-            {
-                if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
-                var column = _gridReferences.Columns[e.ColumnIndex].DataPropertyName;
-                if ((column == "Bound" || column == "Active") && "No".Equals(e.Value))
-                {
-                    e.CellStyle.BackColor = SeverityBackColor("High");
-                }
-            };
-
-            Disposed += (s, e) =>
-            {
-                _searchDebounce.Dispose();
-                foreach (var font in _detailFonts.Values)
-                {
-                    font.Dispose();
-                }
-            };
-        }
-
-        private static void ColorSeverityCell(DataGridView grid, DataGridViewCellFormattingEventArgs e, string propertyName)
-        {
-            if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
-            if (grid.Columns[e.ColumnIndex].DataPropertyName != propertyName) return;
-
-            var color = SeverityBackColor(e.Value as string);
-            if (color != Color.Empty)
-            {
-                e.CellStyle.BackColor = color;
-                e.CellStyle.SelectionBackColor = ControlPaint.Dark(color, 0.1f);
-                e.CellStyle.SelectionForeColor = Color.Black;
             }
         }
 

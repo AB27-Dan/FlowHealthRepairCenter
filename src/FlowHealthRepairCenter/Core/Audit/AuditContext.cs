@@ -12,8 +12,10 @@ namespace FlowHealthRepairCenter.Core.Audit
         public AuditContext(
             IReadOnlyList<FlowInventoryItem> flows,
             IReadOnlyList<ConnectionReferenceInfo> connectionReferences,
-            bool isFullEnvironmentScope)
+            bool isFullEnvironmentScope,
+            bool connectionHealthChecked = false)
         {
+            ConnectionHealthChecked = connectionHealthChecked;
             Flows = flows ?? new List<FlowInventoryItem>();
             ConnectionReferences = connectionReferences ?? new List<ConnectionReferenceInfo>();
             IsFullEnvironmentScope = isFullEnvironmentScope;
@@ -36,6 +38,9 @@ namespace FlowHealthRepairCenter.Core.Audit
         /// Rules such as "unused reference" are only meaningful in that case.
         /// </summary>
         public bool IsFullEnvironmentScope { get; private set; }
+
+        /// <summary>True when <see cref="ConnectionReferenceInfo.HealthState"/> values come from a real check.</summary>
+        public bool ConnectionHealthChecked { get; private set; }
 
         public ConnectionReferenceInfo FindReference(string logicalName)
         {

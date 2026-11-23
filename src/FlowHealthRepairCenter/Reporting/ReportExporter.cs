@@ -4,15 +4,17 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using FlowHealthRepairCenter.Core.Compare;
 using FlowHealthRepairCenter.Core.Models;
+using FlowHealthRepairCenter.Core.Repair;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 
 namespace FlowHealthRepairCenter.Reporting
 {
     /// <summary>
-    /// Writes audit reports. Reports never contain flow definitions, so callback URLs,
-    /// tokens and other secrets that can live in clientdata are never exported.
+    /// Writes audit, comparison and repair reports. Reports never contain flow definitions or
+    /// tokens, so callback URLs and other secrets that can live in clientdata are never exported.
     /// </summary>
     public static class ReportExporter
     {
@@ -82,15 +84,98 @@ namespace FlowHealthRepairCenter.Reporting
         /// <summary>Machine-readable snapshot (flows, references, findings) without definitions.</summary>
         public static void WriteSnapshotJson(AuditSnapshot snapshot, string path)
         {
+            WriteJson(snapshot, path);
+        }
+
+        /// <summary>Reads a snapshot written by <see cref="WriteSnapshotJson"/> (used as a comparison baseline).</summary>
+        public static AuditSnapshot ReadSnapshotJson(string path)
+        {
+            var snapshot = JsonConvert.DeserializeObject<AuditSnapshot>(File.ReadAllText(path), JsonSettings());
+            if (snapshot == null || snapshot.SnapshotId == Guid.Empty)
+            {
+                throw new InvalidDataException("The file is not a Flow Health & Repair Center audit snapshot.");
+            }
+
+            return snapshot;
+        }
+
+        public static void WritePlanJson(RepairPlan plan, string path)
+        {
+            WriteJson(plan, path);
+        }
+
+        public static void WriteExecutionJson(RepairExecutionResult execution, string path)
+        {
+            WriteJson(execution, path);
+        }
+
+        public static void WriteExecutionCsv(RepairExecutionResult execution, string path)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine(Line(new[] { "# Flow Health & Repair Center execution report", "v" + execution.ToolVersion }));
+            sb.AppendLine(Line(new[] { "# Execution", execution.ExecutionId.ToString("D"), "Plan " + execution.PlanId.ToString("D"), "Snapshot " + execution.SnapshotId.ToString("D") }));
+            sb.AppendLine(Line(new[] { "# Environment", execution.EnvironmentName, execution.EnvironmentUrl, execution.OrganizationId.ToString("D") }));
+            sb.AppendLine(Line(new[] { "# Executed by", execution.ExecutedBy, execution.ExecutedByUserId.ToString("D") }));
+            sb.AppendLine(Line(new[]
+            {
+                "# Started (UTC)", execution.StartedUtc.ToString("u", CultureInfo.InvariantCulture),
+                "Completed (UTC)", execution.CompletedUtc.HasValue ? execution.CompletedUtc.Value.ToString("u", CultureInfo.InvariantCulture) : string.Empty,
+                "Unverified targets allowed", execution.AllowUnverifiedTargets ? "Yes" : "No"
+            }));
+            sb.AppendLine(Line(new[] { "Status", "Action", "Target", "TargetId", "Connector", "Before", "Requested", "Observed", "Message", "StartedUtc", "CompletedUtc", "ItemId" }));
+
+            foreach (var item in execution.Items)
+            {
+                sb.AppendLine(Line(new[]
+                {
+                    item.Status.ToString(),
+                    item.ActionType.ToString(),
+                    item.TargetName,
+                    item.TargetId.ToString("D"),
+                    item.ConnectorName,
+                    item.BeforeValue,
+                    item.RequestedValue,
+                    item.ObservedValue,
+                    item.Message,
+                    item.StartedUtc.HasValue ? item.StartedUtc.Value.ToString("u", CultureInfo.InvariantCulture) : string.Empty,
+                    item.CompletedUtc.HasValue ? item.CompletedUtc.Value.ToString("u", CultureInfo.InvariantCulture) : string.Empty,
+                    item.ItemId.ToString("D")
+                }));
+            }
+
+            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(true));
+        }
+
+        public static void WriteDifferencesCsv(IEnumerable<SnapshotDifference> differences, AuditSnapshot baseline, AuditSnapshot current, string path)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine(Line(new[] { "# Baseline", baseline.EnvironmentName, baseline.ScopeDescription, baseline.CapturedOnUtc.ToString("u", CultureInfo.InvariantCulture) }));
+            sb.AppendLine(Line(new[] { "# Current", current.EnvironmentName, current.ScopeDescription, current.CapturedOnUtc.ToString("u", CultureInfo.InvariantCulture) }));
+            sb.AppendLine(Line(new[] { "Severity", "Category", "Name", "Difference", "Property", "Baseline", "Current", "Note" }));
+            foreach (var d in differences)
+            {
+                sb.AppendLine(Line(new[] { d.Severity.ToString(), d.Category, d.Key, d.Kind.ToString(), d.Property, d.BaselineValue, d.CurrentValue, d.Note }));
+            }
+
+            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(true));
+        }
+
+        internal static JsonSerializerSettings JsonSettings()
+        {
             var settings = new JsonSerializerSettings
             {
                 Formatting = Formatting.Indented,
                 NullValueHandling = NullValueHandling.Ignore,
-                DateTimeZoneHandling = DateTimeZoneHandling.Utc
+                DateTimeZoneHandling = DateTimeZoneHandling.Utc,
+                MissingMemberHandling = MissingMemberHandling.Ignore
             };
             settings.Converters.Add(new StringEnumConverter());
+            return settings;
+        }
 
-            File.WriteAllText(path, JsonConvert.SerializeObject(snapshot, settings), new UTF8Encoding(false));
+        private static void WriteJson(object value, string path)
+        {
+            File.WriteAllText(path, JsonConvert.SerializeObject(value, JsonSettings()), new UTF8Encoding(false));
         }
 
         private static void WriteCsv(string path, AuditSnapshot snapshot, IEnumerable<string> header, IEnumerable<string[]> rows)

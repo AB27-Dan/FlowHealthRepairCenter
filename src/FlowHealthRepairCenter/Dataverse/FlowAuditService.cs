@@ -6,6 +6,7 @@ using System.Threading;
 using FlowHealthRepairCenter.Core.Audit;
 using FlowHealthRepairCenter.Core.Models;
 using FlowHealthRepairCenter.Core.Parsing;
+using FlowHealthRepairCenter.Management;
 using Microsoft.Xrm.Sdk;
 
 namespace FlowHealthRepairCenter.Dataverse
@@ -14,13 +15,24 @@ namespace FlowHealthRepairCenter.Dataverse
     {
         public string EnvironmentName { get; set; }
         public string EnvironmentUrl { get; set; }
+        public Guid OrganizationId { get; set; }
+        public string EnvironmentId { get; set; }
 
         /// <summary>Null means every cloud flow in the environment.</summary>
         public SolutionSummary Solution { get; set; }
+
+        /// <summary>Optional. When set, connection statuses are read from the management API.</summary>
+        public IConnectionHealthSource HealthSource { get; set; }
+
+        /// <summary>Use the admin connections endpoint (needs a Power Platform admin role).</summary>
+        public bool AdminScope { get; set; }
+
+        /// <summary>Output: connections returned by the health check (used to offer repair targets).</summary>
+        public IReadOnlyList<ConnectionStatusInfo> RetrievedConnections { get; set; }
     }
 
     /// <summary>
-    /// Runs a read-only audit: inventory -> references -> definitions -> parse -> rules.
+    /// Runs a read-only audit: inventory -> references -> definitions -> parse -> connection health -> rules.
     /// This class performs no writes of any kind.
     /// </summary>
     public sealed class FlowAuditService
@@ -70,20 +82,20 @@ namespace FlowHealthRepairCenter.Dataverse
             report(15, string.Format("Loading solution membership for {0} flows...", flows.Count));
             _workflows.LoadSolutionMembership(flows, cancellationToken);
 
-            report(25, "Loading connection references...");
+            report(22, "Loading connection references...");
             var references = _references.GetAll(cancellationToken);
 
-            report(30, "Loading flow definitions...");
+            report(28, "Loading flow definitions...");
             var ids = flows.Select(f => f.WorkflowId).ToList();
             var definitions = _workflows.GetDefinitions(
                 ids,
                 cancellationToken,
                 50,
                 loaded => report(
-                    30 + (ids.Count == 0 ? 60 : (int)(60.0 * loaded / ids.Count)),
+                    28 + (ids.Count == 0 ? 55 : (int)(55.0 * loaded / ids.Count)),
                     string.Format("Loading flow definitions... {0}/{1}", loaded, ids.Count)));
 
-            report(90, "Analysing definitions...");
+            report(84, "Analysing definitions...");
             foreach (var flow in flows)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -107,8 +119,43 @@ namespace FlowHealthRepairCenter.Dataverse
                 flow.References.AddRange(parsed.References);
             }
 
+            var healthChecked = false;
+            string healthNote;
+            if (request.HealthSource == null)
+            {
+                healthNote = "Not checked: not signed in to Power Platform.";
+            }
+            else if (string.IsNullOrWhiteSpace(request.EnvironmentId))
+            {
+                healthNote = "Not checked: the environment id is unknown (set it in Settings).";
+            }
+            else
+            {
+                report(88, "Checking connection health...");
+                try
+                {
+                    var connections = request.HealthSource.GetConnections(request.EnvironmentId, request.AdminScope, cancellationToken);
+                    ConnectionHealthClient.ApplyHealth(references, connections, request.AdminScope);
+                    request.RetrievedConnections = connections;
+                    healthChecked = true;
+                    healthNote = string.Format(
+                        "Checked {0} connections with {1} scope.",
+                        connections.Count,
+                        request.AdminScope ? "admin" : "user");
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    // The audit is still valid without health data; everything stays "NotChecked".
+                    healthNote = "Not checked: " + ex.Message;
+                }
+            }
+
             report(95, "Running audit rules...");
-            var context = new AuditContext(flows, references, isFullEnvironmentScope: request.Solution == null);
+            var context = new AuditContext(flows, references, request.Solution == null, healthChecked);
             var findings = _engine.Run(context);
 
             report(100, "Audit complete.");
@@ -120,7 +167,14 @@ namespace FlowHealthRepairCenter.Dataverse
                 ToolVersion,
                 flows,
                 references,
-                findings);
+                findings)
+            {
+                OrganizationId = request.OrganizationId,
+                EnvironmentId = request.EnvironmentId,
+                SolutionUniqueName = request.Solution != null ? request.Solution.UniqueName : null,
+                ConnectionHealthChecked = healthChecked,
+                ConnectionHealthNote = healthNote
+            };
         }
     }
 }

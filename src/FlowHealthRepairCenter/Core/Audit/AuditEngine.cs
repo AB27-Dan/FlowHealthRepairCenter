@@ -39,7 +39,9 @@ namespace FlowHealthRepairCenter.Core.Audit
                 new DefinitionParseRule(),
                 new EmbeddedConnectionRule(),
                 new InactiveConnectionReferenceRule(),
-                new UnclassifiedConnectorEntryRule()
+                new UnclassifiedConnectorEntryRule(),
+                new ConnectionUnusableRule(),
+                new ConnectionNotVerifiableRule()
             });
         }
 
