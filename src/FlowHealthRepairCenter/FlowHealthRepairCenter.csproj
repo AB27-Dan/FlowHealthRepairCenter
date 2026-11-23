@@ -1,0 +1,55 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>Library</OutputType>
+    <LangVersion>7.3</LangVersion>
+    <AssemblyName>FlowHealthRepairCenter</AssemblyName>
+    <RootNamespace>FlowHealthRepairCenter</RootNamespace>
+
+    <Version>0.1.0</Version>
+    <AssemblyVersion>0.1.0.0</AssemblyVersion>
+    <FileVersion>0.1.0.0</FileVersion>
+    <Product>Flow Health &amp; Repair Center</Product>
+    <Description>XrmToolBox tool that audits Power Automate cloud flows and their connection references.</Description>
+    <Copyright>Copyright (c) 2026 Flow Health &amp; Repair Center contributors</Copyright>
+
+    <!-- Plugin DLL only: XrmToolBox already ships the SDK, Newtonsoft.Json and its own assemblies. -->
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Brings XrmToolBox.Extensibility, McTools.Xrm.Connection and Microsoft.CrmSdk.CoreAssemblies. -->
+    <PackageReference Include="XrmToolBoxPackage" Version="1.2025.10.74" />
+
+    <!-- Compile-time only; the copy shipped with XrmToolBox is used at runtime. -->
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3">
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="System.ComponentModel.Composition" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="FlowHealthRepairCenter.Tests" />
+  </ItemGroup>
+
+  <!--
+    Copies the plugin into the XrmToolBox Plugins folder after a build.
+    Runs for Debug builds by default; see Directory.Build.props. Close XrmToolBox first:
+    a running XrmToolBox locks the DLL.
+  -->
+  <Target Name="DeployToXrmToolBox" AfterTargets="Build" Condition="'$(OS)' == 'Windows_NT' And ('$(DeployToXrmToolBox)' == 'true' Or ('$(DeployToXrmToolBox)' == '' And '$(Configuration)' == 'Debug'))">
+    <MakeDir Directories="$(XrmToolBoxPluginsPath)" />
+    <Copy SourceFiles="$(TargetPath);$(TargetDir)$(TargetName).pdb"
+          DestinationFolder="$(XrmToolBoxPluginsPath)"
+          ContinueOnError="WarnAndContinue" />
+    <Message Importance="high" Text="FHRC: copied $(TargetFileName) to $(XrmToolBoxPluginsPath)" />
+  </Target>
+
+</Project>

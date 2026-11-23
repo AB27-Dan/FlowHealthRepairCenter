@@ -1,0 +1,18 @@
+<Project>
+  <!--
+    Local developer settings for every project in this repository.
+    Override any value on the command line, e.g.  dotnet build -p:DeployToXrmToolBox=true
+  -->
+  <PropertyGroup>
+    <!-- Default XrmToolBox plugin folder for the current Windows user. -->
+    <XrmToolBoxPluginsPath Condition="'$(XrmToolBoxPluginsPath)' == ''">$(APPDATA)\MscrmTools\XrmToolBox\Plugins</XrmToolBoxPluginsPath>
+
+    <!--
+      DeployToXrmToolBox: leave empty to copy the plugin to XrmToolBox on Debug builds only,
+      or set true / false to force it.
+    -->
+
+    <Nullable>disable</Nullable>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+</Project>

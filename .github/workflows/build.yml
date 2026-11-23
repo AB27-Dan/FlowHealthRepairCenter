@@ -1,0 +1,39 @@
+name: build
+
+on:
+  push:
+    branches: [ main, 'feature/**' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore
+        run: dotnet restore FlowHealthRepairCenter.sln
+
+      - name: Build
+        run: dotnet build FlowHealthRepairCenter.sln -c Release --no-restore -p:DeployToXrmToolBox=false
+
+      - name: Test
+        run: dotnet test FlowHealthRepairCenter.sln -c Release --no-build --logger "trx;LogFileName=results.trx" --results-directory TestResults
+
+      - name: Upload plugin
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlowHealthRepairCenter-plugin
+          path: src/FlowHealthRepairCenter/bin/Release/net48/FlowHealthRepairCenter.dll
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: TestResults
