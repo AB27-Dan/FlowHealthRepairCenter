@@ -104,7 +104,18 @@ docs/TEST-PLAN.md              Test plan
 
 ## Publishing to XrmToolBox
 
-Pack the DLL as a NuGet package that follows the XrmToolBox tool guidelines (tag `XrmToolBox`, dependency on `XrmToolBox`, DLL under `lib/net48/Plugins`). Publish it to nuget.org and submit it through the XrmToolBox tool library.
+The package is defined in `src/FlowHealthRepairCenter/FlowHealthRepairCenter.nuspec` and follows the XrmToolBox tool rules: tags start with `XrmToolBox`, it depends on `XrmToolBox` 1.2025.10.74, and it contains only `FlowHealthRepairCenter.dll` under `lib/net48/Plugins`.
+
+1. **Set the version.** Raise `<Version>` in `FlowHealthRepairCenter.csproj` for every release (format `1.YYYY.M.N`, e.g. `1.2026.11.1`). The assembly and package versions are both taken from it; XrmToolBox uses it to offer updates.
+2. **Build the package.** Every CI run uploads it as the `FlowHealthRepairCenter-nupkg` artifact. To build it locally instead:
+   ```
+   dotnet build FlowHealthRepairCenter.sln -c Release -p:DeployToXrmToolBox=false
+   dotnet pack src/FlowHealthRepairCenter/FlowHealthRepairCenter.csproj -c Release --no-build -o nupkg
+   ```
+3. **Publish to nuget.org.** Upload the `.nupkg` at nuget.org → Upload, or run `dotnet nuget push nupkg/FlowHealthRepairCenter.<version>.nupkg --api-key <your key> --source https://api.nuget.org/v3/index.json`.
+4. **Submit to XrmToolBox.** Submit the tool on xrmtoolbox.com. After it's approved it appears in the Tool Library; later versions published to nuget.org show up as updates.
+
+The package's project URL points to this GitHub repository. Make the repository public (or change `projectUrl`) before publishing, otherwise the link on nuget.org and in XrmToolBox gives a 404.
 
 ## License
 

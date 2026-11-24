@@ -31,6 +31,32 @@ jobs:
           name: FlowHealthRepairCenter-plugin
           path: src/FlowHealthRepairCenter/bin/Release/net48/FlowHealthRepairCenter.dll
 
+      - name: Pack NuGet package
+        run: dotnet pack src/FlowHealthRepairCenter/FlowHealthRepairCenter.csproj -c Release --no-build -o nupkg
+
+      - name: Check package layout
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $pkg = Get-ChildItem nupkg -Filter *.nupkg | Select-Object -First 1
+          if (-not $pkg) { throw "No .nupkg was produced" }
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($pkg.FullName)
+          try {
+            $entries = $zip.Entries | ForEach-Object { $_.FullName }
+            $entries | ForEach-Object { Write-Host "  $_" }
+            if ($entries -notcontains 'lib/net48/Plugins/FlowHealthRepairCenter.dll') { throw "Plugin DLL is not under lib/net48/Plugins" }
+            $dlls = $entries | Where-Object { $_ -like '*.dll' }
+            if (@($dlls).Count -ne 1) { throw "Package must contain only FlowHealthRepairCenter.dll, found: $dlls" }
+          } finally { $zip.Dispose() }
+          Write-Host "OK: $($pkg.Name)"
+
+      - name: Upload NuGet package
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlowHealthRepairCenter-nupkg
+          path: nupkg/*.nupkg
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
