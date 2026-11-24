@@ -27,7 +27,7 @@
     <PackageReference Include="MscrmTools.Xrm.Connection" Version="1.2025.9.64" />
 
     <!-- Compile-time only; the copy shipped with XrmToolBox is used at runtime. -->
-    <PackageReference Include="Newtonsoft.Json" Version="13.0.3">
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4">
       <ExcludeAssets>runtime</ExcludeAssets>
     </PackageReference>
   </ItemGroup>
@@ -50,9 +50,7 @@
   -->
   <Target Name="DeployToXrmToolBox" AfterTargets="Build" Condition="'$(OS)' == 'Windows_NT' And ('$(DeployToXrmToolBox)' == 'true' Or ('$(DeployToXrmToolBox)' == '' And '$(Configuration)' == 'Debug'))">
     <MakeDir Directories="$(XrmToolBoxPluginsPath)" />
-    <Copy SourceFiles="$(TargetPath);$(TargetDir)$(TargetName).pdb"
-          DestinationFolder="$(XrmToolBoxPluginsPath)"
-          ContinueOnError="WarnAndContinue" />
+    <Copy SourceFiles="$(TargetPath);$(TargetDir)$(TargetName).pdb" DestinationFolder="$(XrmToolBoxPluginsPath)" ContinueOnError="WarnAndContinue" />
     <Message Importance="high" Text="FHRC: copied $(TargetFileName) to $(XrmToolBoxPluginsPath)" />
   </Target>
 
