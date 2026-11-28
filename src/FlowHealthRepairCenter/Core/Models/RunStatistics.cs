@@ -64,6 +64,28 @@ namespace FlowHealthRepairCenter.Core.Models
         public string ErrorMessage { get; set; }
     }
 
+    /// <summary>A cloud flow as the dashboard needs it (state, why it is suspended, owner).</summary>
+    public sealed class DashboardFlow
+    {
+        public Guid WorkflowId { get; set; }
+        public string Name { get; set; }
+        public FlowState State { get; set; }
+        public int? StatusCode { get; set; }
+
+        /// <summary>workflow.suspensionreasondetails, when Power Automate recorded one.</summary>
+        public string SuspensionReason { get; set; }
+
+        public string OwnerName { get; set; }
+        public bool? OwnerIsDisabled { get; set; }
+        public DateTime? ModifiedOn { get; set; }
+
+        /// <summary>workflow statuscode 3 = CompanyDLPViolation (suspended by a data policy).</summary>
+        public bool SuspendedByDataPolicy
+        {
+            get { return State == FlowState.Suspended && StatusCode == 3; }
+        }
+    }
+
     /// <summary>Everything the dashboard shows. Built by <see cref="Dashboard.RunStatisticsBuilder"/>.</summary>
     public sealed class DashboardData
     {
@@ -72,6 +94,7 @@ namespace FlowHealthRepairCenter.Core.Models
             Days = new List<DailyRunCount>();
             PerFlow = new List<FlowRunSummary>();
             RecentFailures = new List<RunFailure>();
+            Flows = new List<DashboardFlow>();
             RefreshedUtc = DateTime.UtcNow;
         }
 
@@ -85,6 +108,8 @@ namespace FlowHealthRepairCenter.Core.Models
         public int FlowsOn { get; set; }
         public int FlowsOff { get; set; }
         public int FlowsSuspended { get; set; }
+
+        public List<DashboardFlow> Flows { get; private set; }
 
         // Run history
         public bool RunsAvailable { get; set; }

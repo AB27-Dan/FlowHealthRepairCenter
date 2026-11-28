@@ -5,15 +5,19 @@ using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Windows.Forms;
 using System.Windows.Forms.DataVisualization.Charting;
+using FlowHealthRepairCenter.Core.Dashboard;
 using FlowHealthRepairCenter.Core.Models;
 using Label = System.Windows.Forms.Label;
 
 namespace FlowHealthRepairCenter.UI
 {
     /// <summary>
-    /// Health dashboard: headline tiles, runs over time, top failing flows, flow states and audit
-    /// health, and a feed of recent failures. Colors follow a fixed status palette and are always
-    /// paired with a text label, so meaning never depends on color alone.
+    /// Health dashboard, built to be read in a few seconds:
+    /// 1. one verdict line ("3 flows need attention"),
+    /// 2. four numbers,
+    /// 3. the list of flows that need attention, in plain language with what to do,
+    /// 4. two small charts (runs over time, flows with most failures).
+    /// Status colors always come with a word or icon, never color alone.
     /// </summary>
     public sealed class DashboardView : UserControl
     {
@@ -33,21 +37,24 @@ namespace FlowHealthRepairCenter.UI
         private readonly ToolStripButton _btnRefresh;
         private readonly ToolStripLabel _lblSource;
         private readonly Label _lblNotice;
+        private readonly VerdictBanner _banner;
 
         private readonly StatTile _tileSuccess;
         private readonly StatTile _tileFailed;
-        private readonly StatTile _tileRuns;
+        private readonly StatTile _tileAttention;
         private readonly StatTile _tileFlows;
-        private readonly StatTile _tileFindings;
-        private readonly StatTile _tileConnections;
+
+        private readonly RadioButton _optAttention;
+        private readonly RadioButton _optFailures;
+        private readonly ListView _list;
+        private readonly RichTextBox _details;
 
         private readonly Chart _runsChart;
         private readonly Chart _failingChart;
-        private readonly Chart _statesChart;
-        private readonly Chart _auditChart;
-        private readonly ListView _failures;
 
         private DashboardData _data;
+        private AuditSnapshot _audit;
+        private List<AttentionItem> _attention = new List<AttentionItem>();
         private bool _suppressEvents;
 
         public DashboardView()
@@ -60,75 +67,91 @@ namespace FlowHealthRepairCenter.UI
             _cboPeriod = new ToolStripComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AutoSize = false, Width = 130 };
             _cboPeriod.Items.AddRange(new object[] { new Period("Last 24 hours", 1), new Period("Last 7 days", 7), new Period("Last 14 days", 14), new Period("Last 28 days", 28) });
             _cboPeriod.SelectedIndex = 1;
-            _btnRefresh = new ToolStripButton("Refresh dashboard") { Font = new Font(Font, FontStyle.Bold) };
+            _btnRefresh = new ToolStripButton("Refresh") { Font = new Font(Font, FontStyle.Bold) };
             _lblSource = new ToolStripLabel(string.Empty) { ForeColor = TextSecondary };
-            var strip = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Dock = DockStyle.Top, Padding = new Padding(4, 2, 4, 2), BackColor = Surface };
+            var strip = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Dock = DockStyle.Top, Padding = new Padding(6, 3, 6, 3), BackColor = Surface, RenderMode = ToolStripRenderMode.System };
             strip.Items.AddRange(new ToolStripItem[] { new ToolStripLabel("Period:"), _cboPeriod, _btnRefresh, new ToolStripSeparator(), _lblSource });
 
             _lblNotice = new Label
             {
                 Dock = DockStyle.Top,
-                AutoSize = false,
                 Height = 0,
-                Padding = new Padding(10, 6, 10, 6),
+                Padding = new Padding(12, 6, 12, 6),
                 ForeColor = TextPrimary,
                 BackColor = ColorTranslator.FromHtml("#fff6dc"),
                 Visible = false
             };
 
-            // ---- Tiles
-            var tiles = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Padding = new Padding(6, 6, 6, 0), BackColor = Surface };
-            tiles.Controls.Add(_tileSuccess = new StatTile("Run success rate"));
-            tiles.Controls.Add(_tileFailed = new StatTile("Failed runs"));
-            tiles.Controls.Add(_tileRuns = new StatTile("Total runs"));
-            tiles.Controls.Add(_tileFlows = new StatTile("Flows on"));
-            tiles.Controls.Add(_tileFindings = new StatTile("Audit findings"));
-            tiles.Controls.Add(_tileConnections = new StatTile("Connections"));
-            _tileFindings.Cursor = Cursors.Hand;
-            _tileFailed.Cursor = Cursors.Hand;
+            _banner = new VerdictBanner { Dock = DockStyle.Top, Height = 64 };
 
-            // ---- Charts
-            _runsChart = CreateChart("Runs over time");
-            _failingChart = CreateChart("Top failing flows (click a bar to open the flow)");
-            _failingChart.Legends[0].Enabled = false;
-            _statesChart = CreateChart("Flow states");
-            _auditChart = CreateChart("Flow health (last audit)");
+            // ---- Four numbers, one row
+            var tiles = new TableLayoutPanel { Dock = DockStyle.Top, Height = 112, ColumnCount = 4, RowCount = 1, Padding = new Padding(8, 4, 8, 4), BackColor = Surface };
+            for (var i = 0; i < 4; i++) tiles.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+            tiles.Controls.Add(_tileAttention = new StatTile("Flows that need attention") { Dock = DockStyle.Fill, Cursor = Cursors.Hand }, 0, 0);
+            tiles.Controls.Add(_tileFailed = new StatTile("Failed runs") { Dock = DockStyle.Fill, Cursor = Cursors.Hand }, 1, 0);
+            tiles.Controls.Add(_tileSuccess = new StatTile("Run success rate") { Dock = DockStyle.Fill }, 2, 0);
+            tiles.Controls.Add(_tileFlows = new StatTile("Flows switched on") { Dock = DockStyle.Fill }, 3, 0);
 
-            _failures = new ListView
+            // ---- Left: what needs attention
+            _optAttention = new RadioButton { Text = "Needs attention", AutoSize = true, Checked = true, Appearance = Appearance.Button, FlatStyle = FlatStyle.Flat, Margin = new Padding(0, 0, 4, 0), Padding = new Padding(6, 2, 6, 2) };
+            _optFailures = new RadioButton { Text = "Recent failures", AutoSize = true, Appearance = Appearance.Button, FlatStyle = FlatStyle.Flat, Margin = new Padding(0, 0, 4, 0), Padding = new Padding(6, 2, 6, 2) };
+            foreach (var option in new[] { _optAttention, _optFailures })
+            {
+                option.FlatAppearance.CheckedBackColor = ColorTranslator.FromHtml("#dbeafb");
+                option.FlatAppearance.BorderColor = NeutralLight;
+            }
+            var switcher = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 34, Padding = new Padding(0, 2, 0, 4), BackColor = Surface };
+            switcher.Controls.Add(_optAttention);
+            switcher.Controls.Add(_optFailures);
+            switcher.Controls.Add(new Label { Text = "Double-click a row to open it.", AutoSize = true, ForeColor = TextSecondary, Margin = new Padding(10, 7, 0, 0) });
+
+            _list = new ListView
             {
                 Dock = DockStyle.Fill,
                 View = View.Details,
                 FullRowSelect = true,
+                HideSelection = false,
+                MultiSelect = false,
                 HeaderStyle = ColumnHeaderStyle.Nonclickable,
-                BorderStyle = BorderStyle.None,
+                BorderStyle = BorderStyle.FixedSingle,
                 ShowItemToolTips = true
             };
-            _failures.Columns.Add("When", 120);
-            _failures.Columns.Add("Flow", 230);
-            _failures.Columns.Add("Error", 520);
 
-            var failuresPanel = Card("Recent failures (double-click to open the run in Power Automate)", _failures);
+            _details = new RichTextBox
+            {
+                Dock = DockStyle.Bottom,
+                Height = 118,
+                ReadOnly = true,
+                BorderStyle = BorderStyle.None,
+                BackColor = ColorTranslator.FromHtml("#f7f7f7"),
+                DetectUrls = false
+            };
 
-            var stateStack = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Surface };
-            stateStack.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
-            stateStack.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
-            stateStack.Controls.Add(_statesChart, 0, 0);
-            stateStack.Controls.Add(_auditChart, 0, 1);
+            var left = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 4, 6, 8), BackColor = Surface };
+            left.Controls.Add(_list);
+            left.Controls.Add(_details);
+            left.Controls.Add(switcher);
 
-            var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, BackColor = Surface, Padding = new Padding(4) };
-            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
-            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
-            grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            grid.RowStyles.Add(new RowStyle(SizeType.Percent, 52));
-            grid.RowStyles.Add(new RowStyle(SizeType.Percent, 48));
-            grid.Controls.Add(tiles, 0, 0);
-            grid.SetColumnSpan(tiles, 2);
-            grid.Controls.Add(_runsChart, 0, 1);
-            grid.Controls.Add(_failingChart, 1, 1);
-            grid.Controls.Add(failuresPanel, 0, 2);
-            grid.Controls.Add(stateStack, 1, 2);
+            // ---- Right: two small charts
+            _runsChart = CreateChart("Runs over time");
+            _failingChart = CreateChart("Flows with most failures");
+            _failingChart.Legends[0].Enabled = false;
+            var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Surface, Padding = new Padding(0, 0, 8, 8) };
+            right.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+            right.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+            right.Controls.Add(_runsChart, 0, 0);
+            right.Controls.Add(_failingChart, 0, 1);
 
-            Controls.Add(grid);
+            var main = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, BackColor = Surface };
+            main.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
+            main.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
+            main.Controls.Add(left, 0, 0);
+            main.Controls.Add(right, 1, 0);
+
+            // Last added docks first (outermost): toolbar, notice, verdict, tiles, then the rest.
+            Controls.Add(main);
+            Controls.Add(tiles);
+            Controls.Add(_banner);
             Controls.Add(_lblNotice);
             Controls.Add(strip);
 
@@ -137,25 +160,27 @@ namespace FlowHealthRepairCenter.UI
             {
                 if (!_suppressEvents) Raise(RefreshRequested);
             };
-            _tileFindings.Click += (s, e) => Raise(FindingsRequested);
-            _tileFailed.Click += (s, e) => _failures.Focus();
+            _optAttention.CheckedChanged += (s, e) => BindList();
+            _tileAttention.Click += (s, e) => { _optAttention.Checked = true; _list.Focus(); };
+            _tileFailed.Click += (s, e) => { _optFailures.Checked = true; _list.Focus(); };
+            _list.SelectedIndexChanged += (s, e) => ShowDetails();
+            _list.DoubleClick += (s, e) => OpenSelected();
+            _list.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Enter) OpenSelected();
+            };
             _failingChart.MouseClick += OnFailingChartClick;
             _failingChart.MouseMove += (s, e) =>
             {
                 var hit = _failingChart.HitTest(e.X, e.Y);
                 _failingChart.Cursor = hit.ChartElementType == ChartElementType.DataPoint ? Cursors.Hand : Cursors.Default;
             };
-            _failures.DoubleClick += (s, e) =>
-            {
-                var failure = _failures.SelectedItems.Count > 0 ? _failures.SelectedItems[0].Tag as RunFailure : null;
-                if (failure != null && RunRequested != null) RunRequested(this, failure);
-            };
+            Resize += (s, e) => SizeColumns();
 
             ShowEmpty("Connect to an environment to see the health dashboard.");
         }
 
         public event EventHandler RefreshRequested;
-        public event EventHandler FindingsRequested;
         public event EventHandler<Guid> FlowRequested;
         public event EventHandler<RunFailure> RunRequested;
 
@@ -170,21 +195,25 @@ namespace FlowHealthRepairCenter.UI
             {
                 foreach (Period period in _cboPeriod.Items)
                 {
-                    if (period.Days == value)
+                    if (period.Days != value) continue;
+                    _suppressEvents = true;
+                    try
                     {
-                        _suppressEvents = true;
-                        try
-                        {
-                            _cboPeriod.SelectedItem = period;
-                        }
-                        finally
-                        {
-                            _suppressEvents = false;
-                        }
-                        return;
+                        _cboPeriod.SelectedItem = period;
                     }
+                    finally
+                    {
+                        _suppressEvents = false;
+                    }
+                    return;
                 }
             }
+        }
+
+        /// <summary>Attention items currently shown.</summary>
+        public IReadOnlyList<AttentionItem> Attention
+        {
+            get { return _attention; }
         }
 
         public void SetBusy(bool busy)
@@ -196,134 +225,245 @@ namespace FlowHealthRepairCenter.UI
         public void ShowEmpty(string message)
         {
             _data = null;
-            foreach (var tile in new[] { _tileSuccess, _tileFailed, _tileRuns, _tileFlows, _tileFindings, _tileConnections })
+            _attention = new List<AttentionItem>();
+            _banner.Set(TileStatus.None, message, string.Empty);
+            foreach (var tile in new[] { _tileSuccess, _tileFailed, _tileAttention, _tileFlows })
             {
                 tile.Set("-", string.Empty, TileStatus.None, string.Empty);
             }
 
-            foreach (var chart in new[] { _runsChart, _failingChart, _statesChart, _auditChart })
-            {
-                chart.Series.Clear();
-                SetEmptyText(chart, string.Empty);
-            }
-
-            _failures.Items.Clear();
+            _runsChart.Series.Clear();
+            _failingChart.Series.Clear();
+            SetEmptyText(_runsChart, string.Empty);
+            SetEmptyText(_failingChart, string.Empty);
+            _list.Items.Clear();
+            _details.Clear();
             _lblSource.Text = string.Empty;
-            SetNotice(message);
+            SetNotice(null);
         }
 
-        /// <summary>Shows run statistics and flow states. Audit tiles are set by <see cref="BindAudit"/>.</summary>
         public void Bind(DashboardData data)
         {
             _data = data;
-            SetNotice(data.RunsAvailable ? (data.Truncated ? data.RunSourceNote : null) : data.RunSourceNote);
-
+            SetNotice(!data.RunsAvailable || data.Truncated ? data.RunSourceNote : null);
             _lblSource.Text = string.Format(
-                "{0} | {1} | runs from {2} | refreshed {3:HH:mm}",
+                "{0}  ·  {1}  ·  runs from {2}  ·  updated {3:HH:mm}",
                 data.ScopeDescription,
-                ((Period)_cboPeriod.SelectedItem).Text,
+                ((Period)_cboPeriod.SelectedItem).Text.ToLowerInvariant(),
                 data.RunSource,
                 data.RefreshedUtc.ToLocalTime());
             _lblSource.ToolTipText = data.RunSourceNote;
 
-            BindRunTiles(data);
             BindRunsChart(data);
             BindFailingChart(data);
-            BindStatesChart(data);
-            BindFailures(data);
+            Rebuild();
         }
 
-        /// <summary>Audit-based tiles and chart. Pass null when no audit has run for this scope.</summary>
+        /// <summary>The last audit of the same scope, or null. Adds connection problems to the attention list.</summary>
         public void BindAudit(AuditSnapshot snapshot)
         {
-            if (snapshot == null)
+            _audit = snapshot;
+            if (_data != null)
             {
-                _tileFindings.Set("-", "Run audit to check definitions and connections", TileStatus.None, "Not audited");
-                _tileConnections.Set("-", "Run audit (signed in) to check connections", TileStatus.None, "Not checked");
-                _auditChart.Series.Clear();
-                SetEmptyText(_auditChart, "Run an audit to see the health of flow definitions and connections.");
-                return;
+                Rebuild();
             }
-
-            var critical = snapshot.Findings.Count(f => f.Severity == Severity.Critical);
-            var high = snapshot.Findings.Count(f => f.Severity == Severity.High);
-            var warnings = snapshot.Findings.Count(f => f.Severity == Severity.Warning);
-            _tileFindings.Set(
-                (critical + high).ToString("N0"),
-                string.Format("critical {0} · high {1} · warnings {2} · audited {3:HH:mm}", critical, high, warnings, snapshot.CapturedOnUtc.ToLocalTime()),
-                critical > 0 ? TileStatus.Critical : high > 0 ? TileStatus.Serious : warnings > 0 ? TileStatus.Warning : TileStatus.Good,
-                critical > 0 ? "Critical" : high > 0 ? "High" : warnings > 0 ? "Warnings" : "Healthy");
-
-            if (snapshot.ConnectionHealthChecked)
-            {
-                var used = new HashSet<string>(snapshot.Flows.SelectMany(f => f.References).Where(r => r.Kind == ReferenceUsageKind.ConnectionReference).Select(r => r.ConnectionReferenceLogicalName), StringComparer.OrdinalIgnoreCase);
-                var refs = snapshot.ConnectionReferences.Where(r => r.IsBound && used.Contains(r.LogicalName ?? string.Empty)).ToList();
-                var broken = refs.Count(r => r.HealthState == ConnectionHealthState.Error || r.HealthState == ConnectionHealthState.NotFound);
-                var unknown = refs.Count(r => r.HealthState == ConnectionHealthState.NotVisible || r.HealthState == ConnectionHealthState.NotChecked);
-                _tileConnections.Set(
-                    broken.ToString("N0"),
-                    string.Format("broken of {0} in use · {1} not visible", refs.Count, unknown),
-                    broken > 0 ? TileStatus.Critical : unknown > 0 ? TileStatus.Warning : TileStatus.Good,
-                    broken > 0 ? "Broken" : unknown > 0 ? "Partly verified" : "All connected");
-            }
-            else
-            {
-                _tileConnections.Set("-", "Sign in to Power Platform and re-run the audit", TileStatus.None, "Not checked");
-            }
-
-            // Worst finding per flow, as one segmented bar.
-            var worst = snapshot.Flows.Select(f =>
-            {
-                var findings = snapshot.Findings.Where(x => x.WorkflowId == f.WorkflowId && x.Severity > Severity.Info).ToList();
-                return findings.Count == 0 ? (Severity?)null : findings.Max(x => x.Severity);
-            }).ToList();
-
-            _auditChart.Series.Clear();
-            SetEmptyText(_auditChart, string.Empty);
-            AddSegment(_auditChart, "Critical", worst.Count(w => w == Severity.Critical), Critical);
-            AddSegment(_auditChart, "High", worst.Count(w => w == Severity.High), Serious);
-            AddSegment(_auditChart, "Warning", worst.Count(w => w == Severity.Warning), Warning);
-            AddSegment(_auditChart, "Unknown", worst.Count(w => w == Severity.Unknown), Neutral);
-            AddSegment(_auditChart, "No issues", worst.Count(w => !w.HasValue), Good);
-            FinishSegments(_auditChart, snapshot.Flows.Count + " flows by worst finding");
         }
 
-        private void BindRunTiles(DashboardData data)
+        private void Rebuild()
         {
-            if (!data.RunsAvailable)
+            _attention = AttentionBuilder.Build(_data, _audit);
+            BindVerdictAndTiles();
+            BindList();
+        }
+
+        private void BindVerdictAndTiles()
+        {
+            var data = _data;
+            var urgent = _attention.Count(a => a.Level >= AttentionLevel.High);
+            var review = _attention.Count - urgent;
+            var period = ((Period)_cboPeriod.SelectedItem).Text.ToLowerInvariant();
+
+            var auditHint = _audit == null
+                ? "Connections were not checked: run an audit (signed in to Power Platform) to include them."
+                : _audit.ConnectionHealthChecked ? "Includes connection checks from the audit at " + _audit.CapturedOnUtc.ToLocalTime().ToString("HH:mm") + "."
+                : "Includes the audit at " + _audit.CapturedOnUtc.ToLocalTime().ToString("HH:mm") + "; sign in to Power Platform to also test connections.";
+
+            if (urgent > 0)
             {
-                _tileSuccess.Set("-", "run history not available", TileStatus.None, "No data");
-                _tileFailed.Set("-", string.Empty, TileStatus.None, "No data");
-                _tileRuns.Set("-", string.Empty, TileStatus.None, "No data");
+                _banner.Set(TileStatus.Critical,
+                    string.Format("{0} flow{1} need{2} attention now", urgent, urgent == 1 ? string.Empty : "s", urgent == 1 ? "s" : string.Empty),
+                    (review > 0 ? string.Format("{0} more to review. ", review) : string.Empty) + auditHint);
+            }
+            else if (review > 0)
+            {
+                _banner.Set(TileStatus.Warning,
+                    string.Format("Nothing urgent - {0} flow{1} to review", review, review == 1 ? string.Empty : "s"),
+                    auditHint);
             }
             else
             {
-                var rate = data.SuccessRate;
-                var finished = data.Succeeded + data.Failed;
-                _tileSuccess.Set(
-                    rate.HasValue ? rate.Value.ToString("P1") : "-",
-                    string.Format("of {0:N0} finished runs", finished),
-                    !rate.HasValue ? TileStatus.None : rate.Value >= 0.95 ? TileStatus.Good : rate.Value >= 0.8 ? TileStatus.Warning : TileStatus.Critical,
-                    !rate.HasValue ? "No finished runs" : rate.Value >= 0.95 ? "Healthy" : rate.Value >= 0.8 ? "Degraded" : "Unhealthy");
+                _banner.Set(TileStatus.Good,
+                    data.RunsAvailable
+                        ? string.Format("All flows healthy - no failed runs in the {0}", period)
+                        : "No problems found in flow states",
+                    auditHint);
+            }
 
+            _tileAttention.Set(
+                _attention.Count.ToString("N0"),
+                urgent > 0 ? string.Format("{0} urgent · {1} to review", urgent, review) : review > 0 ? review + " to review" : "nothing to do",
+                urgent > 0 ? TileStatus.Critical : review > 0 ? TileStatus.Warning : TileStatus.Good,
+                urgent > 0 ? "Act now" : review > 0 ? "Review" : "All good");
+
+            if (!data.RunsAvailable)
+            {
+                _tileFailed.Set("-", "run history not available", TileStatus.None, "No data");
+                _tileSuccess.Set("-", "run history not available", TileStatus.None, "No data");
+            }
+            else
+            {
                 _tileFailed.Set(
                     data.Failed.ToString("N0") + (data.Truncated ? "+" : string.Empty),
-                    string.Format("in {0} flow(s)", data.FlowsWithFailures),
+                    data.Failed > 0 ? string.Format("in {0} flow(s) · {1}", data.FlowsWithFailures, period) : period,
                     data.Failed > 0 ? TileStatus.Critical : TileStatus.Good,
-                    data.Failed > 0 ? "Failures" : "No failures");
+                    data.Failed > 0 ? "Failures" : "None");
 
-                _tileRuns.Set(
-                    data.TotalRuns.ToString("N0") + (data.Truncated ? "+" : string.Empty),
-                    string.Format("succeeded {0:N0} · cancelled {1:N0} · running/other {2:N0}", data.Succeeded, data.Cancelled, data.Other),
-                    TileStatus.Info,
-                    data.RunSource);
+                var rate = data.SuccessRate;
+                _tileSuccess.Set(
+                    rate.HasValue ? rate.Value.ToString("P1") : "-",
+                    string.Format("{0:N0} runs finished · {1}", data.Succeeded + data.Failed, period),
+                    !rate.HasValue ? TileStatus.None : rate.Value >= 0.95 ? TileStatus.Good : rate.Value >= 0.8 ? TileStatus.Warning : TileStatus.Critical,
+                    !rate.HasValue ? "No runs" : rate.Value >= 0.95 ? "Healthy" : rate.Value >= 0.8 ? "Degraded" : "Unhealthy");
             }
 
             _tileFlows.Set(
-                string.Format("{0:N0} / {1:N0}", data.FlowsOn, data.FlowsTotal),
-                string.Format("off {0:N0} · suspended {1:N0}", data.FlowsOff, data.FlowsSuspended),
-                data.FlowsSuspended > 0 ? TileStatus.Warning : TileStatus.Info,
-                data.FlowsSuspended > 0 ? "Suspended flows" : "Flow states");
+                string.Format("{0:N0} of {1:N0}", data.FlowsOn, data.FlowsTotal),
+                string.Format("{0:N0} off · {1:N0} suspended", data.FlowsOff, data.FlowsSuspended),
+                data.FlowsSuspended > 0 ? TileStatus.Critical : TileStatus.Info,
+                data.FlowsSuspended > 0 ? "Suspended" : "States");
+        }
+
+        private void BindList()
+        {
+            _list.BeginUpdate();
+            _list.Items.Clear();
+            _list.Columns.Clear();
+            _optAttention.Text = string.Format("Needs attention ({0})", _attention.Count);
+            _optFailures.Text = string.Format("Recent failures ({0})", _data != null ? _data.RecentFailures.Count : 0);
+
+            if (_optAttention.Checked)
+            {
+                _list.Columns.Add("Status", 100);
+                _list.Columns.Add("Flow", 240);
+                _list.Columns.Add("Problem", 240);
+                _list.Columns.Add("What to do", 420);
+
+                foreach (var item in _attention)
+                {
+                    var row = new ListViewItem(LevelText(item.Level))
+                    {
+                        Tag = item,
+                        BackColor = Tint(LevelColor(item.Level)),
+                        ToolTipText = item.Explanation
+                    };
+                    row.SubItems.Add(item.FlowName);
+                    row.SubItems.Add(item.Problem + (item.OtherProblems.Count > 0 ? string.Format(" (+{0})", item.OtherProblems.Count) : string.Empty));
+                    row.SubItems.Add(item.WhatToDo);
+                    _list.Items.Add(row);
+                }
+
+                if (_attention.Count == 0 && _data != null)
+                {
+                    var none = new ListViewItem("✔ All good") { ForeColor = TextSecondary };
+                    none.SubItems.Add("No flow needs attention.");
+                    _list.Items.Add(none);
+                }
+            }
+            else
+            {
+                _list.Columns.Add("When", 120);
+                _list.Columns.Add("Flow", 240);
+                _list.Columns.Add("Problem", 200);
+                _list.Columns.Add("Error", 440);
+
+                if (_data != null)
+                {
+                    foreach (var failure in _data.RecentFailures)
+                    {
+                        var explained = ErrorCatalog.Explain(failure.ErrorCode, failure.ErrorMessage);
+                        var row = new ListViewItem(failure.StartUtc.HasValue ? failure.StartUtc.Value.ToLocalTime().ToString("g") : "-")
+                        {
+                            Tag = failure,
+                            ToolTipText = explained.Detail
+                        };
+                        row.SubItems.Add(failure.FlowName);
+                        row.SubItems.Add(explained.Title);
+                        row.SubItems.Add(explained.Detail ?? "(no error details)");
+                        _list.Items.Add(row);
+                    }
+
+                    if (_data.RecentFailures.Count == 0)
+                    {
+                        _list.Items.Add(new ListViewItem(_data.RunsAvailable ? "No failed runs in this period." : "Run history is not available.") { ForeColor = TextSecondary });
+                    }
+                }
+            }
+
+            _list.EndUpdate();
+            SizeColumns();
+
+            if (_list.Items.Count > 0 && _list.Items[0].Tag != null)
+            {
+                _list.Items[0].Selected = true;
+            }
+            ShowDetails();
+        }
+
+        private void ShowDetails()
+        {
+            _details.Clear();
+            var selected = _list.SelectedItems.Count > 0 ? _list.SelectedItems[0].Tag : null;
+
+            var item = selected as AttentionItem;
+            if (item != null)
+            {
+                Append(LevelText(item.Level) + "  " + item.FlowName + " - " + item.Problem, true, LevelColor(item.Level));
+                Append(item.Explanation, false, TextPrimary);
+                Append("What to do: " + item.WhatToDo, true, TextPrimary);
+                if (!string.IsNullOrEmpty(item.Evidence)) Append(item.Evidence, false, TextSecondary);
+                if (item.OtherProblems.Count > 0) Append("Also: " + string.Join("; ", item.OtherProblems), false, TextSecondary);
+                return;
+            }
+
+            var failure = selected as RunFailure;
+            if (failure != null)
+            {
+                var explained = ErrorCatalog.Explain(failure.ErrorCode, failure.ErrorMessage);
+                Append(failure.FlowName + " - " + explained.Title, true, Critical);
+                Append(explained.Explanation, false, TextPrimary);
+                Append("What to do: " + explained.WhatToDo, true, TextPrimary);
+                if (!string.IsNullOrEmpty(explained.Detail)) Append(explained.Detail, false, TextSecondary);
+                return;
+            }
+
+            Append(_optAttention.Checked ? "Select a flow to see what is wrong and how to fix it." : "Select a failure to see what it means.", false, TextSecondary);
+        }
+
+        private void OpenSelected()
+        {
+            var selected = _list.SelectedItems.Count > 0 ? _list.SelectedItems[0].Tag : null;
+            var item = selected as AttentionItem;
+            if (item != null && FlowRequested != null)
+            {
+                FlowRequested(this, item.WorkflowId);
+                return;
+            }
+
+            var failure = selected as RunFailure;
+            if (failure != null && RunRequested != null)
+            {
+                RunRequested(this, failure);
+            }
         }
 
         private void BindRunsChart(DashboardData data)
@@ -339,35 +479,23 @@ namespace FlowHealthRepairCenter.UI
             var area = _runsChart.ChartAreas[0];
             area.AxisX.LabelStyle.Format = data.HourlyBuckets ? "HH:mm" : "dd MMM";
             area.AxisX.IntervalType = data.HourlyBuckets ? DateTimeIntervalType.Hours : DateTimeIntervalType.Days;
-            area.AxisX.Interval = data.HourlyBuckets ? 3 : (data.Days.Count > 14 ? 2 : 1);
+            area.AxisX.Interval = data.HourlyBuckets ? 4 : (data.Days.Count > 14 ? 3 : 1);
 
-            var series = new[]
+            // Two series only (succeeded / failed); cancelled and other runs are in the tooltip.
+            var ok = StackSeries("Succeeded", Good);
+            var failed = StackSeries("Failed", Critical);
+            foreach (var day in data.Days)
             {
-                StackSeries("Succeeded", Good, d => d.Succeeded),
-                StackSeries("Failed", Critical, d => d.Failed),
-                StackSeries("Cancelled", Neutral, d => d.Cancelled)
-            }.ToList();
-            if (data.Other > 0)
-            {
-                series.Add(StackSeries("Running/other", NeutralLight, d => d.Other));
+                var label = day.Day.ToString(data.HourlyBuckets ? "ddd HH:00" : "ddd dd MMM");
+                var tooltip = string.Format("{0}\nSucceeded: {1:N0}\nFailed: {2:N0}\nCancelled/other: {3:N0}", label, day.Succeeded, day.Failed, day.Cancelled + day.Other);
+                ok.Points.Add(new DataPoint(day.Day.ToOADate(), day.Succeeded) { ToolTip = tooltip });
+                failed.Points.Add(new DataPoint(day.Day.ToOADate(), day.Failed) { ToolTip = tooltip });
             }
-
-            foreach (var s in series)
-            {
-                foreach (var day in data.Days)
-                {
-                    var value = s.Item2(day);
-                    var point = new DataPoint(day.Day.ToOADate(), value)
-                    {
-                        ToolTip = string.Format("{0}: {1:N0} {2}", day.Day.ToString(data.HourlyBuckets ? "dd MMM HH:00" : "ddd dd MMM"), value, s.Item1.Name.ToLowerInvariant())
-                    };
-                    s.Item1.Points.Add(point);
-                }
-                _runsChart.Series.Add(s.Item1);
-            }
+            _runsChart.Series.Add(ok);
+            _runsChart.Series.Add(failed);
         }
 
-        private Tuple<Series, Func<DailyRunCount, int>> StackSeries(string name, Color color, Func<DailyRunCount, int> value)
+        private static Series StackSeries(string name, Color color)
         {
             var series = new Series(name)
             {
@@ -379,22 +507,22 @@ namespace FlowHealthRepairCenter.UI
                 Legend = "legend"
             };
             series["PointWidth"] = "0.7";
-            return Tuple.Create(series, value);
+            return series;
         }
 
         private void BindFailingChart(DashboardData data)
         {
             _failingChart.Series.Clear();
-            var top = data.PerFlow.Where(f => f.Failed > 0).Take(10).Reverse().ToList();
             if (!data.RunsAvailable)
             {
                 SetEmptyText(_failingChart, "Run history is not available.");
                 return;
             }
 
+            var top = data.PerFlow.Where(f => f.Failed > 0).Take(6).Reverse().ToList();
             if (top.Count == 0)
             {
-                SetEmptyText(_failingChart, "No failed runs in this period.");
+                SetEmptyText(_failingChart, "✔ No failed runs in this period.");
                 return;
             }
 
@@ -413,54 +541,20 @@ namespace FlowHealthRepairCenter.UI
 
             foreach (var flow in top)
             {
-                var index = series.Points.AddXY(Shorten(flow.FlowName, 42), flow.Failed);
+                var index = series.Points.AddXY(Shorten(flow.FlowName, 34), flow.Failed);
                 var point = series.Points[index];
                 point.Tag = flow.WorkflowId;
-                point.ToolTip = string.Format(
-                    "{0}\n{1:N0} failed of {2:N0} runs\nLast failure: {3}\n{4}",
-                    flow.FlowName,
-                    flow.Failed,
-                    flow.Runs,
-                    flow.LastFailureUtc.HasValue ? flow.LastFailureUtc.Value.ToLocalTime().ToString("g") : "-",
-                    Shorten(string.IsNullOrEmpty(flow.LastErrorCode) ? flow.LastErrorMessage : flow.LastErrorCode + ": " + flow.LastErrorMessage, 160));
+                var explained = ErrorCatalog.Explain(flow.LastErrorCode, flow.LastErrorMessage);
+                point.ToolTip = string.Format("{0}\n{1:N0} failed of {2:N0} runs\nLast problem: {3}\nClick to open", flow.FlowName, flow.Failed, flow.Runs, explained.Title);
             }
 
             _failingChart.Series.Add(series);
-            _failingChart.ChartAreas[0].AxisX.Interval = 1;
-        }
-
-        private void BindStatesChart(DashboardData data)
-        {
-            _statesChart.Series.Clear();
-            SetEmptyText(_statesChart, data.FlowsTotal == 0 ? "No cloud flows in this scope." : string.Empty);
-            AddSegment(_statesChart, "On", data.FlowsOn, Good);
-            AddSegment(_statesChart, "Suspended", data.FlowsSuspended, Warning);
-            AddSegment(_statesChart, "Off", data.FlowsOff, Neutral);
-            FinishSegments(_statesChart, data.FlowsTotal + " cloud flows");
-        }
-
-        private void BindFailures(DashboardData data)
-        {
-            _failures.BeginUpdate();
-            _failures.Items.Clear();
-            foreach (var failure in data.RecentFailures)
-            {
-                var error = string.IsNullOrEmpty(failure.ErrorCode) ? failure.ErrorMessage : failure.ErrorCode + ": " + failure.ErrorMessage;
-                var item = new ListViewItem(failure.StartUtc.HasValue ? failure.StartUtc.Value.ToLocalTime().ToString("g") : "-")
-                {
-                    Tag = failure,
-                    ToolTipText = error
-                };
-                item.SubItems.Add(failure.FlowName);
-                item.SubItems.Add(error ?? "(no error details)");
-                _failures.Items.Add(item);
-            }
-
-            if (data.RecentFailures.Count == 0)
-            {
-                _failures.Items.Add(new ListViewItem(data.RunsAvailable ? "No failed runs in this period." : "Run history is not available.") { ForeColor = TextSecondary });
-            }
-            _failures.EndUpdate();
+            var area = _failingChart.ChartAreas[0];
+            area.AxisX.Interval = 1;
+            area.AxisY.MajorGrid.Enabled = false;
+            area.AxisY.LabelStyle.Enabled = false;
+            area.AxisY.MajorTickMark.Enabled = false;
+            area.AxisY.LineColor = Color.Transparent;
         }
 
         private void OnFailingChartClick(object sender, MouseEventArgs e)
@@ -473,37 +567,66 @@ namespace FlowHealthRepairCenter.UI
             }
         }
 
-        private static void AddSegment(Chart chart, string name, int value, Color color)
+        private void SizeColumns()
         {
-            if (value <= 0)
-            {
-                return;
-            }
-
-            var series = new Series(name)
-            {
-                ChartType = SeriesChartType.StackedBar,
-                Color = color,
-                BorderColor = Surface,
-                BorderWidth = 2,
-                Legend = "legend",
-                LegendText = string.Format("{0} ({1:N0})", name, value),
-                IsValueShownAsLabel = true,
-                LabelForeColor = TextPrimary
-            };
-            series["PointWidth"] = "0.55";
-            var index = series.Points.AddXY(string.Empty, value);
-            series.Points[index].ToolTip = string.Format("{0}: {1:N0}", name, value);
-            chart.Series.Add(series);
+            if (_list.Columns.Count < 4) return;
+            var width = Math.Max(400, _list.ClientSize.Width - 4);
+            _list.Columns[0].Width = 110;
+            _list.Columns[1].Width = (int)(width * 0.26);
+            _list.Columns[2].Width = (int)(width * 0.24);
+            _list.Columns[3].Width = Math.Max(120, width - 110 - _list.Columns[1].Width - _list.Columns[2].Width);
         }
 
-        private static void FinishSegments(Chart chart, string caption)
+        private void Append(string text, bool bold, Color color)
         {
-            var area = chart.ChartAreas[0];
-            area.AxisX.LabelStyle.Enabled = false;
-            area.AxisX.MajorTickMark.Enabled = false;
-            area.AxisY.Title = caption;
-            area.AxisY.TitleForeColor = TextSecondary;
+            _details.SelectionStart = _details.TextLength;
+            _details.SelectionFont = bold ? BoldFont : Font;
+            _details.SelectionColor = color;
+            _details.AppendText((text ?? string.Empty) + Environment.NewLine);
+        }
+
+        private Font _boldFont;
+
+        private Font BoldFont
+        {
+            get { return _boldFont ?? (_boldFont = new Font(Font, FontStyle.Bold)); }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && _boldFont != null) _boldFont.Dispose();
+            base.Dispose(disposing);
+        }
+
+        internal static string LevelText(AttentionLevel level)
+        {
+            switch (level)
+            {
+                case AttentionLevel.Critical: return "✖ Critical";
+                case AttentionLevel.High: return "▲ High";
+                case AttentionLevel.Warning: return "⚠ Warning";
+                default: return "ℹ Review";
+            }
+        }
+
+        internal static Color LevelColor(AttentionLevel level)
+        {
+            switch (level)
+            {
+                case AttentionLevel.Critical: return Critical;
+                case AttentionLevel.High: return Serious;
+                case AttentionLevel.Warning: return Warning;
+                default: return Neutral;
+            }
+        }
+
+        private static Color Tint(Color color)
+        {
+            // 16% of the status color on white, so text stays fully readable.
+            return Color.FromArgb(
+                255 - (int)((255 - color.R) * 0.16),
+                255 - (int)((255 - color.G) * 0.16),
+                255 - (int)((255 - color.B) * 0.16));
         }
 
         private void SetNotice(string message)
@@ -511,7 +634,7 @@ namespace FlowHealthRepairCenter.UI
             _lblNotice.Text = message ?? string.Empty;
             _lblNotice.Visible = !string.IsNullOrEmpty(message);
             _lblNotice.Height = _lblNotice.Visible
-                ? TextRenderer.MeasureText(_lblNotice.Text, _lblNotice.Font, new Size(Math.Max(300, Width - 20), 0), TextFormatFlags.WordBreak).Height + 14
+                ? TextRenderer.MeasureText(_lblNotice.Text, _lblNotice.Font, new Size(Math.Max(300, Width - 30), 0), TextFormatFlags.WordBreak).Height + 14
                 : 0;
         }
 
@@ -551,21 +674,6 @@ namespace FlowHealthRepairCenter.UI
             return chart;
         }
 
-        private Panel Card(string title, Control body)
-        {
-            var panel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(6), BackColor = Surface, Margin = new Padding(4) };
-            panel.Controls.Add(body);
-            panel.Controls.Add(new Label
-            {
-                Text = title,
-                Dock = DockStyle.Top,
-                Height = 26,
-                Font = new Font(Font.FontFamily, Font.Size + 1.5f, FontStyle.Bold),
-                ForeColor = TextPrimary
-            });
-            return panel;
-        }
-
         private static string Shorten(string value, int max)
         {
             if (string.IsNullOrEmpty(value)) return value;
@@ -591,6 +699,55 @@ namespace FlowHealthRepairCenter.UI
             public override string ToString()
             {
                 return Text;
+            }
+        }
+    }
+
+    /// <summary>The one-line verdict at the top of the dashboard.</summary>
+    public sealed class VerdictBanner : Control
+    {
+        private TileStatus _status = TileStatus.None;
+        private string _headline = string.Empty;
+        private string _detail = string.Empty;
+
+        public VerdictBanner()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+            BackColor = Color.White;
+        }
+
+        public void Set(TileStatus status, string headline, string detail)
+        {
+            _status = status;
+            _headline = headline ?? string.Empty;
+            _detail = detail ?? string.Empty;
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var color = StatTile.AccentColor(_status);
+            var back = Color.FromArgb(255 - (int)((255 - color.R) * 0.12), 255 - (int)((255 - color.G) * 0.12), 255 - (int)((255 - color.B) * 0.12));
+            var box = new Rectangle(12, 6, Width - 24, Height - 10);
+
+            using (var brush = new SolidBrush(_status == TileStatus.None ? ColorTranslator.FromHtml("#f4f4f4") : back))
+            {
+                g.FillRectangle(brush, box);
+            }
+            using (var bar = new SolidBrush(color))
+            {
+                g.FillRectangle(bar, box.X, box.Y, 6, box.Height);
+            }
+
+            var font = Font ?? SystemFonts.MessageBoxFont;
+            using (var headlineFont = new Font(font.FontFamily, font.Size + 5f, FontStyle.Bold))
+            using (var detailFont = new Font(font.FontFamily, font.Size, FontStyle.Regular))
+            {
+                var glyph = _status == TileStatus.None ? string.Empty : StatTile.StatusGlyph(_status) + "  ";
+                TextRenderer.DrawText(g, glyph + _headline, headlineFont, new Rectangle(box.X + 18, box.Y + 4, box.Width - 24, 30), DashboardView.TextPrimary, TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter);
+                TextRenderer.DrawText(g, _detail, detailFont, new Rectangle(box.X + 18, box.Y + 32, box.Width - 24, box.Height - 34), DashboardView.TextSecondary, TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
             }
         }
     }
@@ -685,7 +842,7 @@ namespace FlowHealthRepairCenter.UI
             }
         }
 
-        private static string StatusGlyph(TileStatus status)
+        internal static string StatusGlyph(TileStatus status)
         {
             switch (status)
             {
@@ -697,7 +854,7 @@ namespace FlowHealthRepairCenter.UI
             }
         }
 
-        private static Color AccentColor(TileStatus status)
+        internal static Color AccentColor(TileStatus status)
         {
             switch (status)
             {

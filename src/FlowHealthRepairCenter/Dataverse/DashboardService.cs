@@ -48,6 +48,51 @@ namespace FlowHealthRepairCenter.Dataverse
             _service = service;
         }
 
+        /// <summary>
+        /// Reads workflow.suspensionreasondetails for suspended flows only. Older organizations may not
+        /// have the column; then no reasons are shown (the state itself is still reported).
+        /// </summary>
+        private Dictionary<Guid, string> ReadSuspensionReasons(IList<FlowInventoryItem> flows, CancellationToken cancellationToken)
+        {
+            var result = new Dictionary<Guid, string>();
+            var suspended = flows.Where(f => f.State == FlowState.Suspended).Select(f => f.WorkflowId).Distinct().ToList();
+            if (suspended.Count == 0)
+            {
+                return result;
+            }
+
+            try
+            {
+                for (var i = 0; i < suspended.Count; i += 200)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var query = new Microsoft.Xrm.Sdk.Query.QueryExpression("workflow")
+                    {
+                        ColumnSet = new Microsoft.Xrm.Sdk.Query.ColumnSet("workflowid", "suspensionreasondetails")
+                    };
+                    query.Criteria.AddCondition("workflowid", Microsoft.Xrm.Sdk.Query.ConditionOperator.In, suspended.Skip(i).Take(200).Cast<object>().ToArray());
+                    foreach (var row in _service.RetrieveMultiple(query).Entities)
+                    {
+                        var reason = row.GetAttributeValue<string>("suspensionreasondetails");
+                        if (!string.IsNullOrWhiteSpace(reason))
+                        {
+                            result[row.Id] = reason.Trim();
+                        }
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                // Column not available in this organization.
+            }
+
+            return result;
+        }
+
         public DashboardData Load(DashboardRequest request, CancellationToken cancellationToken, Action<int, string> progress)
         {
             var report = progress ?? ((p, m) => { });
@@ -63,6 +108,23 @@ namespace FlowHealthRepairCenter.Dataverse
             data.FlowsOff = flows.Count(f => f.State == FlowState.Off);
             data.FlowsSuspended = flows.Count(f => f.State == FlowState.Suspended);
             var names = flows.GroupBy(f => f.WorkflowId).ToDictionary(g => g.Key, g => g.First().Name);
+            var suspensionReasons = ReadSuspensionReasons(flows, cancellationToken);
+            data.Flows.AddRange(flows.GroupBy(f => f.WorkflowId).Select(g => g.First()).Select(f =>
+            {
+                string reason;
+                suspensionReasons.TryGetValue(f.WorkflowId, out reason);
+                return new DashboardFlow
+                {
+                    WorkflowId = f.WorkflowId,
+                    Name = f.Name,
+                    State = f.State,
+                    StatusCode = f.StatusCode,
+                    SuspensionReason = reason,
+                    OwnerName = f.OwnerName,
+                    OwnerIsDisabled = f.OwnerIsDisabled,
+                    ModifiedOn = f.ModifiedOn
+                };
+            }));
 
             var toUtc = DateTime.UtcNow;
             var fromUtc = toUtc.AddDays(-Math.Max(1, request.PeriodDays));

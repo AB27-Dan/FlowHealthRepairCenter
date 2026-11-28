@@ -341,7 +341,7 @@ namespace FlowHealthRepairCenter.UI
                     OnNewSnapshot();
                     BindSnapshot();
                     RefreshComparison();
-                    _dashboard.BindAudit(_snapshot);
+                    _dashboard.BindAudit(AuditMatchingScope(_dashboardScope));
                 }
             });
         }

@@ -315,6 +315,10 @@ namespace FlowHealthRepairCenter.UI
 
             WireDashboard();
             WireBulk();
+
+            // The audit numbers in the header repeat what the dashboard already says; hide them there.
+            _tabs.SelectedIndexChanged += (s, e) => UpdateHeaderMetrics();
+            UpdateHeaderMetrics();
             _btnLoadBaseline.Click += (s, e) => LoadBaseline();
             _btnExportDiff.Click += (s, e) => ExportDifferences();
 
@@ -327,6 +331,15 @@ namespace FlowHealthRepairCenter.UI
                 }
                 DisposePlatform();
             };
+        }
+
+        private void UpdateHeaderMetrics()
+        {
+            var show = _tabs.SelectedTab != _tabDashboard;
+            foreach (var metric in new[] { _mFlows, _mFlowsWithIssues, _mCritical, _mHigh, _mWarning, _mReferences })
+            {
+                metric.Visible = show;
+            }
         }
 
         private void ColorConnectorStatus(DataGridViewCellFormattingEventArgs e)

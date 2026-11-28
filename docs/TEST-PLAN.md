@@ -85,6 +85,7 @@ Export a snapshot of TEST-A, import the same solution into TEST-B, then change T
 | Preflight | `RepairEngineTests` | Ready path; changed since audit; other organization; connector mismatch; broken target; no write access; unverified target (manual vs allowed); turn on blocked by findings; turn off advisory |
 | Executor | `RepairEngineTests` | Single write and verification; no approval means no write; non-Ready never runs; changed after approval; wrong organization; failed write; write error but applied; unconfirmed means Uncertain with no retry; cancellation |
 | Compare | `CompareAndReportTests` | No false positives on connection ids; missing, extra and changed flows/references; severity ranking |
+| Needs attention and error catalog | `AttentionTests` | Plain-language error titles for common codes; nested JSON errors unwrapped; DLP and platform suspension; failing, recently failed and turned-off-after-failure flows; audit connection problems; disabled owners; one row per flow; ordering |
 | Dashboard and bulk | `DashboardAndBulkTests` | Run status normalisation; outcome counts and success rate; scope and period filtering; daily and hourly buckets; top failing flows; recent failures; child-flow detection in nested scopes; children-first / parents-first ordering; child-flow preflight warnings; execution order |
 | Reports | `ReportExporterTests`, `CompareAndReportTests` | CSV escaping and formula-injection guard; no definitions in JSON; snapshot round trip; execution report contents |
 
@@ -130,6 +131,14 @@ Prerequisites: run history in Dataverse enabled for FHRC-TEST-A; let the fixture
 | DASH-10 | Set "Maximum runs to read" to 1,000 on a busy environment | Counts show "+" and the notice says they're a lower bound | P2 |
 | DASH-11 | Turn off "Load dashboard on connect" | No automatic load; Refresh still works | P3 |
 | DASH-12 | Every status color | Always shown with a word or icon (Healthy, Failures, Critical...), never color alone | P2 |
+| DASH-13 | Open the dashboard on an environment with failing and healthy flows | One verdict line, four tiles, Needs attention list and two charts; no header audit numbers on the Dashboard tab | P1 |
+| DASH-14 | Suspend a fixture flow with a DLP policy | Needs attention shows it as **Critical "Suspended by a data policy (DLP)"**, with the reason text if Power Automate recorded one | P1 |
+| DASH-15 | A flow that failed several times in the period and is now off | Listed as **High "Turned off after failures"**, with the last error explained | P1 |
+| DASH-16 | A flow whose latest runs fail with an expired connection | **Critical "Failing: sign-in expired"** (or connection problem); "What to do" says to re-authenticate | P1 |
+| DASH-17 | Run an audit of the same scope, then check the list | Connection problems (FHRC001/002/003/004/014) appear; the verdict line says the audit is included | P1 |
+| DASH-18 | Select rows in Needs attention and Recent failures | The detail box explains the problem and what to do; nested JSON errors show the inner message, not the "ActionFailed" wrapper | P2 |
+| DASH-19 | Flow owned by a disabled user, flow on | **Warning "Owner account is disabled"** | P2 |
+| DASH-20 | Environment where nothing failed | Green verdict "All flows healthy..." and "nothing to do" | P2 |
 
 ### 6.3b Bulk on/off (BULK)
 
@@ -300,6 +309,7 @@ Prerequisites: run history in Dataverse enabled for FHRC-TEST-A; let the fixture
 | Unsupported or unsafe changes blocked with an explanation | Preflight tests | PF-02, PF-03, PF-07 |
 | No credentials or secret-bearing URLs in reports | `Snapshot_json_never_contains_definitions`, `Forbidden_is_not_retried_and_never_leaks_the_token` | RPT-02, SEC-01, SEC-05 |
 | Missing permission never reported as healthy | `Parse_failure_is_not_checked_rather_than_healthy`, `Missing_status_is_not_checked_rather_than_healthy` | AUD-05, PP-04 |
+| Dashboard explains auto-off, suspended and failing flows in plain language | `Dlp_suspension_is_critical_and_named`, `Off_flow_with_recent_failures_is_flagged_as_turned_off_after_failures`, `Failing_flow_is_critical_when_most_runs_fail` | DASH-14..16 |
 | Dashboard shows current health without sign-in | `Statistics_count_outcomes_rank_failing_flows_and_list_recent_failures` | DASH-01, DASH-02, DASH-08 |
 | Bulk on/off by solution respects dependencies | `Children_turn_on_first_and_parents_turn_off_first`, `Bulk_execution_runs_items_in_dependency_order` | BULK-04, BULK-05 |
 | Installs and launches in XrmToolBox | — | INS-01..03 |

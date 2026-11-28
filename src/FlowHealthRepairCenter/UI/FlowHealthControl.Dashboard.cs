@@ -19,13 +19,12 @@ namespace FlowHealthRepairCenter.UI
                 _settings.DashboardPeriodDays = _dashboard.PeriodDays;
                 ExecuteMethod(LoadDashboard);
             };
-            _dashboard.FindingsRequested += (s, e) =>
-            {
-                if (_snapshot != null) _tabs.SelectedTab = _tabFindings;
-            };
             _dashboard.FlowRequested += (s, id) => ShowFlowFromDashboard(id);
             _dashboard.RunRequested += (s, failure) => OpenRun(failure);
         }
+
+        /// <summary>Scope of the dashboard currently shown (null = all cloud flows).</summary>
+        private SolutionSummary _dashboardScope;
 
         private void LoadDashboard()
         {
@@ -73,6 +72,7 @@ namespace FlowHealthRepairCenter.UI
                     }
 
                     var data = (DashboardData)args.Result;
+                    _dashboardScope = request.Solution;
                     _dashboard.Bind(data);
                     _dashboard.BindAudit(AuditMatchingScope(request.Solution));
                     SetStatus(string.Format(

@@ -12,7 +12,7 @@ The tool starts **read-only**. Nothing is ever changed unless you turn on repair
 
 | Area | What it does |
 |---|---|
-| Dashboard | The first screen, loaded automatically on connect. Shows headline tiles (run success rate, failed runs, total runs, flows on/off/suspended, audit findings, broken connections), runs over time (succeeded, failed, cancelled per day or per hour), the top failing flows (click a bar to open the flow), flow states, flow health from the last audit, and a feed of recent failures (double-click to open the run in Power Automate). Run history comes from the Dataverse **FlowRun** table, so no sign-in is needed. If that table has no data and you're signed in, it falls back to a sample from the Power Automate API. |
+| Dashboard | The first screen, loaded automatically on connect and built to be read in seconds: **one verdict line** ("3 flows need attention now" or "All flows healthy"), **four numbers** (flows needing attention, failed runs, success rate, flows switched on), the **Needs attention** list (one row per flow, in plain language: what's wrong and what to do; double-click to open), **Recent failures** with errors translated into plain language, and two small charts (runs over time, flows with most failures). It finds flows **suspended by a data policy (DLP)** or **by Power Automate**, flows **turned off after failures**, failing flows, connection problems from the last audit, and flows whose owner left. Run history comes from the Dataverse **FlowRun** table (no sign-in), with a Power Automate API sample as fallback. See [docs/FLOW-ISSUES.md](docs/FLOW-ISSUES.md). |
 | Bulk on/off | Pick a solution, load its flows, filter by name (e.g. "DEPRECATED"), tick flows, and turn them on or off. It uses the same preflight, approval, verification and execution report as repair. Child flows are turned on before the flows that call them, and parents are turned off first. Preflight warns about child flows that would stay off. |
 | Audit | Inventories cloud flows (all, or one solution) and connection references, parses each flow definition, and runs the audit rules below. Every finding has evidence and a status: Confirmed, Unverified or NotChecked. |
 | Connection health | After a Power Platform sign-in, reads connection statuses from the Power Apps API (user or admin scope). Broken, deleted or invisible connections become findings. Health that wasn't checked is never shown as healthy. |
@@ -78,7 +78,7 @@ Requirements: Windows, Visual Studio 2022 with the *.NET desktop development* wo
 
 Only `FlowHealthRepairCenter.dll` needs deploying. Everything else it uses ships with XrmToolBox. Every CI run also publishes the built DLL as a build artifact.
 
-Tests: `dotnet test` or Test Explorer. The xUnit tests cover the parser, rules, repair engine, dashboard statistics, child-flow ordering, management clients, sign-in, compare and reports, without needing Dataverse. Manual and release testing is described in **[docs/TEST-PLAN.md](docs/TEST-PLAN.md)**.
+Tests: `dotnet test` or Test Explorer. The xUnit tests cover the parser, rules, repair engine, dashboard statistics, child-flow ordering, management clients, sign-in, compare and reports, without needing Dataverse. Manual and release testing is described in **[docs/TEST-PLAN.md](docs/TEST-PLAN.md)**; the problems the dashboard recognises are in **[docs/FLOW-ISSUES.md](docs/FLOW-ISSUES.md)**.
 
 ## Project layout
 
@@ -96,6 +96,7 @@ src/FlowHealthRepairCenter/
   UI/                          Control (partial classes per area), dialogs, settings, grid rows
 tests/FlowHealthRepairCenter.Tests/   xUnit tests with in-memory gateway and HTTP fakes
 docs/TEST-PLAN.md              Test plan
+docs/FLOW-ISSUES.md            Common flow problems and how the tool detects them
 ```
 
 ## Known limitations
