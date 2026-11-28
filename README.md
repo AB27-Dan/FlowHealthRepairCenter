@@ -124,7 +124,7 @@ The package's project URL points to this GitHub repository. Make the repository 
 
 ## Publisher
 
-Flow Health & Repair Center is developed by **[365solution](https://www.365solution.dk/)** (Abhishek Bhansali).
+Flow Health & Repair Center is developed by **Abhi** at **[365solution](https://www.365solution.dk/)** — www.365solution.dk.
 
 ## License
 

@@ -83,6 +83,18 @@ namespace FlowHealthRepairCenter.UI
             header.Controls.Add(_lblEnvironment);
             header.Controls.Add(_lblModeBadge);
             header.Controls.Add(_lblPlatform);
+
+            // Publisher link, always visible next to the environment information.
+            var site = new LinkLabel
+            {
+                Text = PublisherSite,
+                AutoSize = true,
+                Margin = new Padding(2, 6, 16, 2),
+                LinkBehavior = LinkBehavior.HoverUnderline
+            };
+            site.LinkClicked += (s, e) => OpenUrl(PublisherUrl);
+            new ToolTip().SetToolTip(site, "Flow Health & Repair Center by " + AuthorName + ", " + PublisherName);
+            header.Controls.Add(site);
             header.Controls.Add(_mFlows = Metric("Flows"));
             header.Controls.Add(_mFlowsWithIssues = Metric("Flows with issues"));
             header.Controls.Add(_mCritical = Metric("Critical", StatusBackColor("Critical")));
@@ -119,12 +131,12 @@ namespace FlowHealthRepairCenter.UI
             statusStrip.Items.Add(_lblStatus);
 
             var version = typeof(FlowHealthControl).Assembly.GetName().Version;
-            var publisher = new ToolStripStatusLabel(string.Format("v{0}  ·  by {1}", version, PublisherName))
+            var publisher = new ToolStripStatusLabel(string.Format("v{0}  ·  by {1}, {2}  ·  {3}", version, AuthorName, PublisherName, PublisherSite))
             {
                 IsLink = true,
                 LinkBehavior = LinkBehavior.HoverUnderline,
                 Alignment = ToolStripItemAlignment.Right,
-                ToolTipText = "Flow Health & Repair Center by 365solution (Abhishek Bhansali) - " + PublisherUrl
+                ToolTipText = "Flow Health & Repair Center by " + AuthorName + ", " + PublisherName + " - open " + PublisherUrl
             };
             publisher.Click += (s, e) => OpenUrl(PublisherUrl);
             statusStrip.Items.Add(publisher);
