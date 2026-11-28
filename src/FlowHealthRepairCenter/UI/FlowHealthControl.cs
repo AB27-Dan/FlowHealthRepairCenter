@@ -30,7 +30,7 @@ namespace FlowHealthRepairCenter.UI
         internal const string PublisherUrl = "https://www.365solution.dk/";
         internal const string PublisherName = "365solution";
         internal const string PublisherSite = "www.365solution.dk";
-        internal const string AuthorName = "Abhi";
+        internal const string AuthorName = "Abhishek Bhansali";
 
         /// <summary>IHelpPlugin: opened by XrmToolBox's Help menu for this tool.</summary>
         public string HelpUrl
