@@ -56,6 +56,9 @@ namespace FlowHealthRepairCenter.UI
 
         // Tabs
         private TabControl _tabs;
+        private TabPage _tabDashboard;
+        private TabPage _tabBulk;
+        private DashboardView _dashboard;
         private TabPage _tabFlows;
         private TabPage _tabReferences;
         private TabPage _tabFindings;
@@ -143,6 +146,9 @@ namespace FlowHealthRepairCenter.UI
             ClearSnapshot();
             ClearRepairState();
             ClearComparison();
+            ClearBulk();
+            _dashboard.ShowEmpty(newService == null ? "Connect to an environment to see the health dashboard." : "Loading...");
+            _dashboard.BindAudit(null);
             _identity = null;
             SignOutPlatform(silent: true);
 
@@ -210,6 +216,11 @@ namespace FlowHealthRepairCenter.UI
                     UpdateEnvironmentLabel();
                     UpdatePlatformLabel();
                     SetStatus(string.Format("{0} solutions loaded. Choose a scope and click Run audit.", result.Item2.Count));
+
+                    if (_settings.LoadDashboardOnConnect)
+                    {
+                        LoadDashboard();
+                    }
                 }
             });
         }
@@ -227,6 +238,7 @@ namespace FlowHealthRepairCenter.UI
                 _cboSolution.Items.Add(solution);
             }
             _cboSolution.EndUpdate();
+            BindBulkSolutions(solutions);
 
             var restore = string.IsNullOrEmpty(previousName)
                 ? null
@@ -329,6 +341,7 @@ namespace FlowHealthRepairCenter.UI
                     OnNewSnapshot();
                     BindSnapshot();
                     RefreshComparison();
+                    _dashboard.BindAudit(_snapshot);
                 }
             });
         }
@@ -819,6 +832,8 @@ namespace FlowHealthRepairCenter.UI
             _btnRepairMode.Enabled = !_busy;
 
             _btnOpenFlow.Enabled = SelectedFlow() != null && !string.IsNullOrEmpty(EffectiveEnvironmentId());
+            _dashboard.SetBusy(_busy);
+            UpdateBulkCommandState();
             _btnLoadRuns.Enabled = !_busy && SelectedFlow() != null && IsSignedIn();
 
             UpdateRepairCommandState();

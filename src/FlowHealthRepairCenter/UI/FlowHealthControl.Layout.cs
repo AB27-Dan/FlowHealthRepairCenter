@@ -92,14 +92,19 @@ namespace FlowHealthRepairCenter.UI
 
             // ---- Tabs
             _tabs = new TabControl { Dock = DockStyle.Fill };
+            _tabDashboard = new TabPage("Dashboard");
+            _tabBulk = new TabPage("Bulk on/off");
             _tabFlows = new TabPage("Flows");
             _tabReferences = new TabPage("Connection references");
             _tabFindings = new TabPage("Findings");
             _tabRepair = new TabPage("Repair plan");
             _tabExecutions = new TabPage("Executions");
             _tabCompare = new TabPage("Compare");
-            _tabs.TabPages.AddRange(new[] { _tabFlows, _tabReferences, _tabFindings, _tabRepair, _tabExecutions, _tabCompare });
+            _tabs.TabPages.AddRange(new[] { _tabDashboard, _tabFlows, _tabReferences, _tabFindings, _tabBulk, _tabRepair, _tabExecutions, _tabCompare });
 
+            _dashboard = new DashboardView { Dock = DockStyle.Fill };
+            _tabDashboard.Controls.Add(_dashboard);
+            BuildBulkTab();
             BuildFlowsTab();
             BuildReferencesTab();
             _gridFindings = CreateGrid();
@@ -307,6 +312,9 @@ namespace FlowHealthRepairCenter.UI
             _btnRollback.Click += (s, e) => CreateRollbackPlan();
 
             _gridDifferences.CellFormatting += (s, e) => ColorCell(_gridDifferences, e, "Severity");
+
+            WireDashboard();
+            WireBulk();
             _btnLoadBaseline.Click += (s, e) => LoadBaseline();
             _btnExportDiff.Click += (s, e) => ExportDifferences();
 

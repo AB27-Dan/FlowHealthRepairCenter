@@ -287,6 +287,7 @@ namespace FlowHealthRepairCenter.UI
             if (string.IsNullOrWhiteSpace(_settings.ClientId)) _settings.ClientId = PluginSettings.DefaultClientId;
             if (string.IsNullOrWhiteSpace(_settings.Tenant)) _settings.Tenant = "organizations";
             if (_settings.RunHistoryCount < 1 || _settings.RunHistoryCount > 50) _settings.RunHistoryCount = 25;
+            LoadSettingsDefaults();
         }
 
         private void SaveSettings()
@@ -310,7 +311,10 @@ namespace FlowHealthRepairCenter.UI
                 UseAdminScope = _settings.UseAdminScope,
                 EnvironmentIdOverride = _settings.EnvironmentIdOverride,
                 RunHistoryCount = _settings.RunHistoryCount,
-                LastSolutionUniqueName = _settings.LastSolutionUniqueName
+                LastSolutionUniqueName = _settings.LastSolutionUniqueName,
+                LoadDashboardOnConnect = _settings.LoadDashboardOnConnect,
+                DashboardPeriodDays = _settings.DashboardPeriodDays,
+                DashboardMaxRuns = _settings.DashboardMaxRuns
             };
 
             using (var dialog = new SettingsDialog(copy))
@@ -341,6 +345,9 @@ namespace FlowHealthRepairCenter.UI
 
         private void LoadSettingsDefaults()
         {
+            if (_settings.DashboardMaxRuns < 1000) _settings.DashboardMaxRuns = 50000;
+            if (new[] { 1, 7, 14, 28 }.All(d => d != _settings.DashboardPeriodDays)) _settings.DashboardPeriodDays = 7;
+            _dashboard.PeriodDays = _settings.DashboardPeriodDays;
             if (string.IsNullOrWhiteSpace(_settings.ClientId)) _settings.ClientId = PluginSettings.DefaultClientId;
             if (string.IsNullOrWhiteSpace(_settings.Tenant)) _settings.Tenant = "organizations";
             if (_settings.RunHistoryCount < 1 || _settings.RunHistoryCount > 50) _settings.RunHistoryCount = 25;

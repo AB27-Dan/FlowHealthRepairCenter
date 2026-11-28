@@ -117,6 +117,8 @@ namespace FlowHealthRepairCenter.Dataverse
 
                 flow.References.Clear();
                 flow.References.AddRange(parsed.References);
+                flow.ChildFlowIds.Clear();
+                flow.ChildFlowIds.AddRange(parsed.ChildFlowIds);
             }
 
             var healthChecked = false;

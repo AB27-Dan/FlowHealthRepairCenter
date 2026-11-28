@@ -16,7 +16,7 @@ This plan describes how to prove that FHRC:
 3. Applies approved changes safely: one at a time, against the right environment, with verification and a complete audit trail.
 4. Installs, runs and stays responsive inside XrmToolBox for environments with 1,000+ flows.
 
-**In scope:** audit (rules FHRC001–FHRC015), connection health, run history, repair planning, preflight, approval, execution, rollback, environment compare, exports, settings, sign-in, packaging.
+**In scope:** dashboard, bulk on/off by solution, audit (rules FHRC001–FHRC015), connection health, run history, repair planning, preflight, approval, execution, rollback, environment compare, exports, settings, sign-in, packaging.
 
 **Out of scope:** editing flow definitions (deliberately not supported), canvas app analysis, DLP rule FHRC012 (reserved), on-premises Dynamics 365.
 
@@ -85,6 +85,7 @@ Export a snapshot of TEST-A, import the same solution into TEST-B, then change T
 | Preflight | `RepairEngineTests` | Ready path; changed since audit; other organization; connector mismatch; broken target; no write access; unverified target (manual vs allowed); turn on blocked by findings; turn off advisory |
 | Executor | `RepairEngineTests` | Single write and verification; no approval means no write; non-Ready never runs; changed after approval; wrong organization; failed write; write error but applied; unconfirmed means Uncertain with no retry; cancellation |
 | Compare | `CompareAndReportTests` | No false positives on connection ids; missing, extra and changed flows/references; severity ranking |
+| Dashboard and bulk | `DashboardAndBulkTests` | Run status normalisation; outcome counts and success rate; scope and period filtering; daily and hourly buckets; top failing flows; recent failures; child-flow detection in nested scopes; children-first / parents-first ordering; child-flow preflight warnings; execution order |
 | Reports | `ReportExporterTests`, `CompareAndReportTests` | CSV escaping and formula-injection guard; no definitions in JSON; snapshot round trip; execution report contents |
 
 **CI gate:** build and all tests must pass on `windows-latest`. Download the plugin DLL from the run's artifacts to test the PR build manually.
@@ -110,6 +111,40 @@ Priority: **P1** blocks release, **P2** should pass, **P3** nice to have. "Auto"
 | ENV-01 | Switch the XrmToolBox connection from TEST-A to TEST-B after an audit | Grids, plan, executions and metrics cleared; repair mode off; signed out of Power Platform | P1 |
 | ENV-02 | Click Run audit while not connected | XrmToolBox asks for a connection, then runs the audit | P2 |
 | ENV-03 | Connect to an org where the environment id isn't exposed | Health shows "environment id is unknown (set it in Settings)"; setting the override fixes it | P2 |
+
+### 6.3a Dashboard (DASH)
+
+Prerequisites: run history in Dataverse enabled for FHRC-TEST-A; let the fixture flows run for at least a day, with some runs failing on purpose (FX Broken Conn, plus a flow with a "Terminate: Failed" action).
+
+| ID | Steps | Expected | Pri |
+|---|---|---|---|
+| DASH-01 | Open the tool with a connection | Dashboard tab shown first and loaded automatically; source label says "Dataverse FlowRun table" | P1 |
+| DASH-02 | Compare the tiles with Power Automate run history for the same 7 days | Failed and total run counts match the portal, within the documented FlowRun gaps; success rate = succeeded / (succeeded + failed) | P1 |
+| DASH-03 | Switch period to 24 hours, 14 and 28 days | Charts redraw; 24 hours uses hourly bars; empty days and hours still appear on the axis | P2 |
+| DASH-04 | Hover bars, segments and tiles | Tooltips show date, count and outcome; tile tooltip repeats value and status | P2 |
+| DASH-05 | Click a bar in "Top failing flows" | Audited flow: Flows tab opens on it. Not audited: offer to open it in Power Automate | P2 |
+| DASH-06 | Double-click a recent failure | That run opens in Power Automate | P2 |
+| DASH-07 | Run an audit, then look at the dashboard | Audit findings and Connections tiles and the health bar are filled; they show "Not audited" for a different scope | P1 |
+| DASH-08 | Environment with run history in Dataverse turned off, not signed in | Notice explains it's turned off and suggests sign-in; flow state tiles still show | P1 |
+| DASH-09 | Same environment, signed in | Falls back to "Power Automate API (sample)"; notice states the sample size | P2 |
+| DASH-10 | Set "Maximum runs to read" to 1,000 on a busy environment | Counts show "+" and the notice says they're a lower bound | P2 |
+| DASH-11 | Turn off "Load dashboard on connect" | No automatic load; Refresh still works | P3 |
+| DASH-12 | Every status color | Always shown with a word or icon (Healthy, Failures, Critical...), never color alone | P2 |
+
+### 6.3b Bulk on/off (BULK)
+
+| ID | Steps | Expected | Pri |
+|---|---|---|---|
+| BULK-01 | Choose `FHRCTestFixtures`, click Load flows | Only that solution's flows; state, health, child flows and callers shown; nothing changed | P1 |
+| BULK-02 | Filter "DEPRECATED", then Tick shown | Only matching flows ticked; the count updates immediately | P1 |
+| BULK-03 | Turn OFF ticked while not in repair mode | Asked to turn on repair mode; refusing does nothing | P1 |
+| BULK-04 | Turn OFF ticked (repair mode) | Preflight runs; approval dialog lists the Ready items with nothing ticked; Tick all works; execution verified; grid reloads with new states | P1 |
+| BULK-05 | Tick a parent and its child flow, Turn ON | Execution report shows the child before the parent; both on | P1 |
+| BULK-06 | Tick only a parent whose child is off, Turn ON | Preflight warning names the child flow; activation may fail with the platform's message | P1 |
+| BULK-07 | Turn OFF a child flow that an active parent calls | Advisory warning names the parent | P2 |
+| BULK-08 | Tick flows that are already in the target state | They're left out, with a status message | P2 |
+| BULK-09 | Turn ON a flow with FHRC001 | Item blocked; the other items still run | P1 |
+| BULK-10 | 60+ flows in one go | UI stays responsive; cancel stops between items; report complete | P2 |
 
 ### 6.3 Audit (AUD)
 
@@ -265,6 +300,8 @@ Priority: **P1** blocks release, **P2** should pass, **P3** nice to have. "Auto"
 | Unsupported or unsafe changes blocked with an explanation | Preflight tests | PF-02, PF-03, PF-07 |
 | No credentials or secret-bearing URLs in reports | `Snapshot_json_never_contains_definitions`, `Forbidden_is_not_retried_and_never_leaks_the_token` | RPT-02, SEC-01, SEC-05 |
 | Missing permission never reported as healthy | `Parse_failure_is_not_checked_rather_than_healthy`, `Missing_status_is_not_checked_rather_than_healthy` | AUD-05, PP-04 |
+| Dashboard shows current health without sign-in | `Statistics_count_outcomes_rank_failing_flows_and_list_recent_failures` | DASH-01, DASH-02, DASH-08 |
+| Bulk on/off by solution respects dependencies | `Children_turn_on_first_and_parents_turn_off_first`, `Bulk_execution_runs_items_in_dependency_order` | BULK-04, BULK-05 |
 | Installs and launches in XrmToolBox | — | INS-01..03 |
 | 300 flows without freezing the UI | — | PERF-01 |
 

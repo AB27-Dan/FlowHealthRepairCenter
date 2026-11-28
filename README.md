@@ -4,7 +4,7 @@
 
 An [XrmToolBox](https://www.xrmtoolbox.com/) tool for Power Automate cloud flows in Dataverse / Dynamics 365. It explains exactly why a flow is broken, shows every flow affected by a connection reference, and safely repairs what can be repaired.
 
-**Audit → Explain → Plan → Preflight → Approve → Execute → Verify → Report**
+**Dashboard → Audit → Explain → Plan → Preflight → Approve → Execute → Verify → Report**
 
 The tool starts **read-only**. Nothing is ever changed unless you turn on repair mode, run preflight, tick each change, and confirm the target environment.
 
@@ -12,6 +12,8 @@ The tool starts **read-only**. Nothing is ever changed unless you turn on repair
 
 | Area | What it does |
 |---|---|
+| Dashboard | The first screen, loaded automatically on connect. Shows headline tiles (run success rate, failed runs, total runs, flows on/off/suspended, audit findings, broken connections), runs over time (succeeded, failed, cancelled per day or per hour), the top failing flows (click a bar to open the flow), flow states, flow health from the last audit, and a feed of recent failures (double-click to open the run in Power Automate). Run history comes from the Dataverse **FlowRun** table, so no sign-in is needed. If that table has no data and you're signed in, it falls back to a sample from the Power Automate API. |
+| Bulk on/off | Pick a solution, load its flows, filter by name (e.g. "DEPRECATED"), tick flows, and turn them on or off. It uses the same preflight, approval, verification and execution report as repair. Child flows are turned on before the flows that call them, and parents are turned off first. Preflight warns about child flows that would stay off. |
 | Audit | Inventories cloud flows (all, or one solution) and connection references, parses each flow definition, and runs the audit rules below. Every finding has evidence and a status: Confirmed, Unverified or NotChecked. |
 | Connection health | After a Power Platform sign-in, reads connection statuses from the Power Apps API (user or admin scope). Broken, deleted or invisible connections become findings. Health that wasn't checked is never shown as healthy. |
 | Run history | Recent runs of the selected flow, with errors. "Open in Power Automate" link. |
@@ -62,6 +64,7 @@ Connection health and run history use the Power Platform management APIs. These 
 | Audit | Read: Process (workflow), Connection Reference, Solution, Solution Component, User |
 | Connection health | Power Platform sign-in; admin scope needs a Power Platform or environment admin role |
 | Run history | Power Platform sign-in with access to the flow |
+| Dashboard run statistics | Read on the FlowRun table (run history in Dataverse must be enabled for the environment); otherwise a Power Platform sign-in for the API fallback |
 | Rebind a reference | Write on Connection Reference, plus access to the target connection |
 | Turn a flow on or off | Write on Process, plus ownership or admin rights on the flow, and working connections (to turn on) |
 
@@ -75,7 +78,7 @@ Requirements: Windows, Visual Studio 2022 with the *.NET desktop development* wo
 
 Only `FlowHealthRepairCenter.dll` needs deploying. Everything else it uses ships with XrmToolBox. Every CI run also publishes the built DLL as a build artifact.
 
-Tests: `dotnet test` or Test Explorer. 80 xUnit tests cover the parser, rules, repair engine, management clients, sign-in, compare and reports, without needing Dataverse. Manual and release testing is described in **[docs/TEST-PLAN.md](docs/TEST-PLAN.md)**.
+Tests: `dotnet test` or Test Explorer. The xUnit tests cover the parser, rules, repair engine, dashboard statistics, child-flow ordering, management clients, sign-in, compare and reports, without needing Dataverse. Manual and release testing is described in **[docs/TEST-PLAN.md](docs/TEST-PLAN.md)**.
 
 ## Project layout
 
@@ -100,6 +103,7 @@ docs/TEST-PLAN.md              Test plan
 - Canvas apps that use a connection reference aren't analysed. Preflight states this.
 - Changing *which* reference a flow uses requires editing the flow definition, which the tool doesn't do.
 - The Power Apps / Power Automate management endpoints used for health and run history aren't formally versioned for third-party use. If they fail, health is reported as *Not checked*.
+- The FlowRun table only records solution flows, keeps 28 days by default, and Microsoft documents it as not fully lossless. The dashboard says which source it used and marks counts as a lower bound when the row limit is reached.
 - Connection-reference changes reach flows asynchronously. The tool verifies the reference row; confirm in run history that the flow runs.
 
 ## Publishing to XrmToolBox

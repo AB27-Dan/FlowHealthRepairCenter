@@ -174,7 +174,7 @@ namespace FlowHealthRepairCenter.UI
         private readonly CheckedListBox _items;
         private readonly List<RepairItem> _ready;
 
-        public ApprovalDialog(string environmentName, string environmentUrl, IList<RepairItem> ready, bool allowUnverified)
+        public ApprovalDialog(string environmentName, string environmentUrl, IList<RepairItem> ready, bool allowUnverified, IList<RepairItem> notReady = null)
         {
             _ready = ready.ToList();
             DialogLayout.Prepare(this, "Approve changes", new Size(820, 560));
@@ -207,6 +207,16 @@ namespace FlowHealthRepairCenter.UI
 
             var execute = new Button { Text = "Execute", DialogResult = DialogResult.OK, Enabled = false };
             var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel };
+            var tickAll = new Button { Text = "Tick all" };
+            var untickAll = new Button { Text = "Untick all" };
+            tickAll.Click += (s, e) =>
+            {
+                for (var i = 0; i < _items.Items.Count; i++) _items.SetItemChecked(i, true);
+            };
+            untickAll.Click += (s, e) =>
+            {
+                for (var i = 0; i < _items.Items.Count; i++) _items.SetItemChecked(i, false);
+            };
             CancelButton = cancel;
 
             Action refresh = () =>
@@ -236,9 +246,18 @@ namespace FlowHealthRepairCenter.UI
                 Controls.Add(warning);
             }
             Controls.Add(DialogLayout.Text(string.Format("Target environment: {0}  {1}", environmentName, environmentUrl), true));
+            if (notReady != null && notReady.Count > 0)
+            {
+                var skipped = DialogLayout.Text(string.Format(
+                    "{0} item(s) are not Ready and will not run: {1}",
+                    notReady.Count,
+                    string.Join("; ", notReady.Take(8).Select(i => i.TargetName + " (" + i.Status + ")")) + (notReady.Count > 8 ? "; ..." : string.Empty)));
+                skipped.Dock = DockStyle.Bottom;
+                Controls.Add(skipped);
+            }
             Controls.Add(details);
             Controls.Add(acknowledge);
-            Controls.Add(DialogLayout.Buttons(cancel, execute));
+            Controls.Add(DialogLayout.Buttons(cancel, execute, untickAll, tickAll));
 
             refresh();
         }

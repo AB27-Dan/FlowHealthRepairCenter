@@ -20,7 +20,25 @@ namespace FlowHealthRepairCenter.UI
             ClientId = DefaultClientId;
             Tenant = "organizations";
             RunHistoryCount = 25;
+            LoadDashboardOnConnect = true;
+            DashboardPeriodDays = 7;
+            DashboardMaxRuns = 50000;
         }
+
+        [Category("Dashboard")]
+        [DisplayName("Load dashboard on connect")]
+        [Description("Load the health dashboard automatically when the tool connects to an environment. It is read-only.")]
+        public bool LoadDashboardOnConnect { get; set; }
+
+        [Category("Dashboard")]
+        [DisplayName("Default period (days)")]
+        [Description("1, 7, 14 or 28.")]
+        public int DashboardPeriodDays { get; set; }
+
+        [Category("Dashboard")]
+        [DisplayName("Maximum runs to read")]
+        [Description("Upper limit of FlowRun rows read for the dashboard (keeps busy environments fast). Counts are marked as a lower bound when reached.")]
+        public int DashboardMaxRuns { get; set; }
 
         [Category("Power Platform sign-in")]
         [DisplayName("Client (application) id")]

@@ -304,6 +304,7 @@ namespace FlowHealthRepairCenter.UI
                 IsCancelable = true,
                 Work = (worker, args) => RunWithCancellation(worker, args, token =>
                 {
+                    RepairPlanner.OrderForExecution(plan, snapshot);
                     RepairPreflight.Run(plan, snapshot, new DataverseRepairGateway(service), token);
                     return plan;
                 }),
@@ -324,21 +325,41 @@ namespace FlowHealthRepairCenter.UI
 
         private void ApproveAndExecute()
         {
-            var service = Service;
-            if (!_repairMode || _plan == null || _busy || service == null)
+            if (!_repairMode || _plan == null)
             {
                 return;
             }
 
-            var ready = _plan.Items.Where(i => i.Status == RepairItemStatus.Ready).ToList();
+            ApproveAndRun(_plan, result =>
+            {
+                BindPlan();
+                _tabs.SelectedTab = _tabExecutions;
+            });
+        }
+
+        /// <summary>
+        /// Shared by the repair plan and bulk on/off: approval dialog, execution in a background
+        /// worker, logging and the execution history. <paramref name="completed"/> runs on the UI thread
+        /// after a finished execution (not after cancellation or an error).
+        /// </summary>
+        private void ApproveAndRun(RepairPlan plan, Action<RepairExecutionResult> completed)
+        {
+            var service = Service;
+            if (!_repairMode || plan == null || _busy || service == null)
+            {
+                return;
+            }
+
+            var ready = plan.Items.Where(i => i.Status == RepairItemStatus.Ready).ToList();
+            var notReady = plan.Items.Where(i => i.Status != RepairItemStatus.Ready).ToList();
             if (ready.Count == 0)
             {
-                MessageBox.Show(this, "No item is Ready. Run preflight first.", "Execute", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "No item is Ready. Check the preflight results.", "Execute", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
             ICollection<Guid> approved;
-            using (var dialog = new ApprovalDialog(EnvironmentDisplayName(), ConnectionDetail != null ? ConnectionDetail.WebApplicationUrl : null, ready, _plan.AllowUnverifiedTargets))
+            using (var dialog = new ApprovalDialog(EnvironmentDisplayName(), ConnectionDetail != null ? ConnectionDetail.WebApplicationUrl : null, ready, plan.AllowUnverifiedTargets, notReady))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK)
                 {
@@ -352,7 +373,6 @@ namespace FlowHealthRepairCenter.UI
                 return;
             }
 
-            var plan = _plan;
             var identity = new ExecutionIdentity
             {
                 UserId = _identity != null ? _identity.UserId : Guid.Empty,
@@ -360,7 +380,7 @@ namespace FlowHealthRepairCenter.UI
                 ToolVersion = FlowAuditService.ToolVersion
             };
 
-            LogInfo("Executing {0} approved repair item(s) on {1}.", approved.Count, EnvironmentDisplayName());
+            LogInfo("Executing {0} approved change(s) on {1}.", approved.Count, EnvironmentDisplayName());
 
             SetBusy(true);
             WorkAsync(new WorkAsyncInfo
@@ -408,16 +428,19 @@ namespace FlowHealthRepairCenter.UI
                     _executions.Insert(0, result);
                     foreach (var item in result.Items)
                     {
-                        LogInfo("Repair {0}: {1} {2} -> {3}: {4}", result.ExecutionId, item.ActionType, item.TargetName, item.Status, item.Message);
+                        LogInfo("Change {0}: {1} {2} -> {3}: {4}", result.ExecutionId, item.ActionType, item.TargetName, item.Status, item.Message);
                     }
 
-                    BindPlan();
                     BindExecutions(result);
-                    _tabs.SelectedTab = _tabExecutions;
 
                     var succeeded = result.Items.Count(i => i.Status == RepairItemStatus.Succeeded);
                     var problems = result.Items.Count(i => i.Status == RepairItemStatus.Failed || i.Status == RepairItemStatus.Uncertain);
-                    SetStatus(string.Format("Execution finished: {0} succeeded, {1} failed or uncertain. Export the report, then run a new audit.", succeeded, problems));
+                    SetStatus(string.Format("Execution finished: {0} succeeded, {1} failed or uncertain. The report is on the Executions tab.", succeeded, problems));
+
+                    if (completed != null)
+                    {
+                        completed(result);
+                    }
 
                     if (problems > 0)
                     {

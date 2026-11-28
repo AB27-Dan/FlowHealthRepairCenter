@@ -115,4 +115,20 @@ namespace FlowHealthRepairCenter.UI
         [DisplayName("Error")] public string Error { get; set; }
         [DisplayName("Run id")] public string RunId { get; set; }
     }
+
+    /// <summary>Row of the Bulk on/off grid. Only <see cref="Selected"/> is editable.</summary>
+    public sealed class BulkRow
+    {
+        [Browsable(false)] public FlowInventoryItem Flow { get; set; }
+        [Browsable(false)] public int HealthRank { get; set; }
+
+        [DisplayName("Select")] public bool Selected { get; set; }
+        [DisplayName("Flow")] public string Name { get; set; }
+        [DisplayName("State")] public string State { get; set; }
+        [DisplayName("Health")] public string Health { get; set; }
+        [DisplayName("Managed")] public string Managed { get; set; }
+        [DisplayName("Calls child flows")] public string ChildFlows { get; set; }
+        [DisplayName("Called by")] public string CalledBy { get; set; }
+        [DisplayName("Modified")] public DateTime? ModifiedOn { get; set; }
+    }
 }

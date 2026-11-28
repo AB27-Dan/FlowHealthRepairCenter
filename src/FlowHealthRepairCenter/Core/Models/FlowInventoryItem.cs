@@ -10,6 +10,7 @@ namespace FlowHealthRepairCenter.Core.Models
         {
             Solutions = new List<string>();
             References = new List<FlowReferenceUsage>();
+            ChildFlowIds = new List<Guid>();
             State = FlowState.Unknown;
         }
 
@@ -34,6 +35,9 @@ namespace FlowHealthRepairCenter.Core.Models
 
         /// <summary>Connector entries parsed from the flow definition (clientdata).</summary>
         public List<FlowReferenceUsage> References { get; private set; }
+
+        /// <summary>Child flows this flow calls ("Run a Child Flow"). They must be on for this flow to run.</summary>
+        public List<Guid> ChildFlowIds { get; private set; }
 
         public bool DefinitionLoaded { get; set; }
 

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.RegularExpressions;
 using FlowHealthRepairCenter.Core.Models;
 using Newtonsoft.Json;
@@ -9,25 +10,29 @@ namespace FlowHealthRepairCenter.Core.Parsing
 {
     public sealed class FlowParseResult
     {
-        private FlowParseResult(bool success, string error, IReadOnlyList<FlowReferenceUsage> references)
+        private FlowParseResult(bool success, string error, IReadOnlyList<FlowReferenceUsage> references, IReadOnlyList<Guid> childFlowIds)
         {
             Success = success;
             Error = error;
             References = references;
+            ChildFlowIds = childFlowIds ?? new List<Guid>();
         }
 
         public bool Success { get; private set; }
         public string Error { get; private set; }
         public IReadOnlyList<FlowReferenceUsage> References { get; private set; }
 
-        public static FlowParseResult Succeeded(IReadOnlyList<FlowReferenceUsage> references)
+        /// <summary>Workflow ids of child flows called with the "Run a Child Flow" action.</summary>
+        public IReadOnlyList<Guid> ChildFlowIds { get; private set; }
+
+        public static FlowParseResult Succeeded(IReadOnlyList<FlowReferenceUsage> references, IReadOnlyList<Guid> childFlowIds = null)
         {
-            return new FlowParseResult(true, null, references);
+            return new FlowParseResult(true, null, references, childFlowIds);
         }
 
         public static FlowParseResult Failed(string error)
         {
-            return new FlowParseResult(false, error, new List<FlowReferenceUsage>());
+            return new FlowParseResult(false, error, new List<FlowReferenceUsage>(), null);
         }
     }
 
@@ -79,11 +84,12 @@ namespace FlowHealthRepairCenter.Core.Parsing
             var referencesToken = properties != null ? properties["connectionReferences"] : root["connectionReferences"];
 
             var results = new List<FlowReferenceUsage>();
+            var childFlows = FindChildFlows(properties != null ? properties["definition"] : root["definition"]);
 
             // A flow that only uses built-in actions (Recurrence, HTTP, Compose...) has no connector entries.
             if (referencesToken == null || referencesToken.Type == JTokenType.Null)
             {
-                return FlowParseResult.Succeeded(results);
+                return FlowParseResult.Succeeded(results, childFlows);
             }
 
             var references = referencesToken as JObject;
@@ -137,7 +143,38 @@ namespace FlowHealthRepairCenter.Core.Parsing
                 results.Add(usage);
             }
 
-            return FlowParseResult.Succeeded(results);
+            return FlowParseResult.Succeeded(results, childFlows);
+        }
+
+        /// <summary>
+        /// Finds "Run a Child Flow" actions: objects with "type": "Workflow" whose
+        /// inputs.host.workflowReferenceName is the child's workflow id. Searches nested scopes,
+        /// conditions, switches and loops.
+        /// </summary>
+        internal static IReadOnlyList<Guid> FindChildFlows(JToken definition)
+        {
+            var found = new List<Guid>();
+            var container = definition as JContainer;
+            if (container == null)
+            {
+                return found;
+            }
+
+            foreach (var obj in container.DescendantsAndSelf().OfType<JObject>())
+            {
+                if (!string.Equals(AsString(obj["type"]), "Workflow", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                Guid id;
+                if (Guid.TryParse(AsString(obj.SelectToken("inputs.host.workflowReferenceName")), out id) && !found.Contains(id))
+                {
+                    found.Add(id);
+                }
+            }
+
+            return found;
         }
 
         /// <summary>"shared_office365_1" -> "shared_office365". Only used when the api name is absent.</summary>

@@ -139,6 +139,70 @@ namespace FlowHealthRepairCenter.Core.Repair
         }
 
         /// <summary>
+        /// Orders flow on/off items so dependencies work: child flows are turned on before the flows
+        /// that call them, and parents are turned off before their children. Rebind items run first.
+        /// Cycles (which Power Automate does not allow anyway) keep their original order.
+        /// </summary>
+        public static void OrderForExecution(RepairPlan plan, AuditSnapshot snapshot)
+        {
+            if (plan == null) throw new ArgumentNullException("plan");
+
+            var children = new Dictionary<Guid, List<Guid>>();
+            if (snapshot != null)
+            {
+                foreach (var flow in snapshot.Flows)
+                {
+                    children[flow.WorkflowId] = flow.ChildFlowIds.ToList();
+                }
+            }
+
+            var rebinds = plan.Items.Where(i => i.ActionType == RepairActionType.RebindConnectionReference).ToList();
+            var turnOn = TopologicalChildrenFirst(plan.Items.Where(i => i.ActionType == RepairActionType.TurnFlowOn).ToList(), children);
+            var turnOff = TopologicalChildrenFirst(plan.Items.Where(i => i.ActionType == RepairActionType.TurnFlowOff).ToList(), children);
+            turnOff.Reverse();
+
+            plan.Items.Clear();
+            plan.Items.AddRange(rebinds);
+            plan.Items.AddRange(turnOff);
+            plan.Items.AddRange(turnOn);
+        }
+
+        private static List<RepairItem> TopologicalChildrenFirst(List<RepairItem> items, Dictionary<Guid, List<Guid>> children)
+        {
+            var byTarget = items.GroupBy(i => i.TargetId).ToDictionary(g => g.Key, g => g.First());
+            var result = new List<RepairItem>();
+            var done = new HashSet<Guid>();
+            var visiting = new HashSet<Guid>();
+
+            Action<Guid> visit = null;
+            visit = id =>
+            {
+                if (done.Contains(id) || visiting.Contains(id)) return;
+                visiting.Add(id);
+
+                List<Guid> kids;
+                if (children.TryGetValue(id, out kids))
+                {
+                    foreach (var kid in kids.Where(byTarget.ContainsKey))
+                    {
+                        visit(kid);
+                    }
+                }
+
+                visiting.Remove(id);
+                done.Add(id);
+                result.Add(byTarget[id]);
+            };
+
+            foreach (var item in items)
+            {
+                visit(item.TargetId);
+            }
+
+            return result;
+        }
+
+        /// <summary>
         /// Builds a plan that reverses the successful items of an execution. It must go through
         /// preflight and approval like any other plan.
         /// </summary>

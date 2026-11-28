@@ -23,6 +23,8 @@ namespace FlowHealthRepairCenter.Core.Repair
         public const string CheckReferenceActive = "Reference is active";
         public const string CheckFlowIssues = "Flow has no blocking issues";
         public const string CheckTurnOffEffect = "Effect of turning off";
+        public const string CheckChildFlows = "Child flows are on";
+        public const string CheckCallers = "Flows that call this child flow";
 
         public static void Run(RepairPlan plan, AuditSnapshot snapshot, IRepairGateway gateway, CancellationToken cancellationToken)
         {
@@ -59,6 +61,7 @@ namespace FlowHealthRepairCenter.Core.Repair
                     else
                     {
                         CheckFlowState(item, snapshot, gateway);
+                        CheckDependencies(item, plan, snapshot);
                     }
                 }
                 catch (Exception ex)
@@ -189,6 +192,58 @@ namespace FlowHealthRepairCenter.Core.Repair
             }
 
             AddWriteCheck(item, gateway, "workflow");
+        }
+
+        /// <summary>
+        /// Advisory checks for child flows: a parent cannot run while a child it calls is off, and
+        /// turning a child off breaks the parents that call it. Items in the same plan count.
+        /// </summary>
+        private static void CheckDependencies(RepairItem item, RepairPlan plan, AuditSnapshot snapshot)
+        {
+            if (snapshot == null)
+            {
+                return;
+            }
+
+            var flows = snapshot.Flows.GroupBy(f => f.WorkflowId).ToDictionary(g => g.Key, g => g.First());
+            Func<Guid, FlowState> plannedState = id =>
+            {
+                var planned = plan.Items.FirstOrDefault(i => i.TargetId == id && i.ActionType != RepairActionType.RebindConnectionReference);
+                if (planned != null) return planned.ActionType == RepairActionType.TurnFlowOn ? FlowState.On : FlowState.Off;
+                FlowInventoryItem flow;
+                return flows.TryGetValue(id, out flow) ? flow.State : FlowState.Unknown;
+            };
+
+            FlowInventoryItem self;
+            if (!flows.TryGetValue(item.TargetId, out self))
+            {
+                return;
+            }
+
+            if (item.ActionType == RepairActionType.TurnFlowOn && self.ChildFlowIds.Count > 0)
+            {
+                var offChildren = self.ChildFlowIds
+                    .Where(id => plannedState(id) != FlowState.On)
+                    .Select(id => flows.ContainsKey(id) ? flows[id].Name : id.ToString("D"))
+                    .ToList();
+
+                item.Checks.Add(offChildren.Count == 0
+                    ? new PreflightCheck(CheckChildFlows, CheckOutcome.Passed, "Calls " + self.ChildFlowIds.Count + " child flow(s); all on or turned on first.", required: false)
+                    : new PreflightCheck(CheckChildFlows, CheckOutcome.Warning, "Child flow(s) not on: " + string.Join(", ", offChildren) + ". Turning on may fail; add them to the plan.", required: false));
+            }
+
+            if (item.ActionType == RepairActionType.TurnFlowOff)
+            {
+                var activeCallers = snapshot.Flows
+                    .Where(f => f.ChildFlowIds.Contains(item.TargetId) && plannedState(f.WorkflowId) == FlowState.On)
+                    .Select(f => f.Name)
+                    .ToList();
+
+                if (activeCallers.Count > 0)
+                {
+                    item.Checks.Add(new PreflightCheck(CheckCallers, CheckOutcome.Warning, "Still-active flows call this child flow and will fail: " + string.Join(", ", activeCallers), required: false));
+                }
+            }
         }
 
         private static void AddWriteCheck(RepairItem item, IRepairGateway gateway, string entity)
