@@ -11,12 +11,15 @@
       XrmToolBox convention: 1.YYYY.M.N. XrmToolBox compares this with the NuGet package version
       to offer updates, so raise it for every release (it can't stay 1.0.0.0).
     -->
-    <Version>1.2026.11.3</Version>
+    <Version>1.2026.11.4</Version>
     <AssemblyVersion>$(Version)</AssemblyVersion>
     <FileVersion>$(Version)</FileVersion>
     <Product>Flow Health &amp; Repair Center</Product>
     <Description>XrmToolBox tool that audits Power Automate cloud flows and their connection references.</Description>
-    <Copyright>Copyright (c) 2026 Flow Health &amp; Repair Center contributors</Copyright>
+    <Copyright>Copyright (c) 2026 365solution</Copyright>
+    <Company>365solution</Company>
+    <Authors>365solution (Abhishek Bhansali)</Authors>
+    <PackageProjectUrl>https://www.365solution.dk/</PackageProjectUrl>
 
     <!-- Plugin DLL only: XrmToolBox already ships the SDK, Newtonsoft.Json and its own assemblies. -->
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>

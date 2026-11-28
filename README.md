@@ -122,6 +122,10 @@ The package is defined in `src/FlowHealthRepairCenter/FlowHealthRepairCenter.nus
 
 The package's project URL points to this GitHub repository. Make the repository public (or change `projectUrl`) before publishing, otherwise the link on nuget.org and in XrmToolBox gives a 404.
 
+## Publisher
+
+Flow Health & Repair Center is developed by **[365solution](https://www.365solution.dk/)** (Abhishek Bhansali).
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

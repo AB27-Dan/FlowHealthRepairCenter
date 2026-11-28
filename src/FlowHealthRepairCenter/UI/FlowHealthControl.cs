@@ -13,6 +13,7 @@ using FlowHealthRepairCenter.Management;
 using McTools.Xrm.Connection;
 using Microsoft.Xrm.Sdk;
 using XrmToolBox.Extensibility;
+using XrmToolBox.Extensibility.Interfaces;
 using Label = System.Windows.Forms.Label;
 
 namespace FlowHealthRepairCenter.UI
@@ -23,8 +24,18 @@ namespace FlowHealthRepairCenter.UI
     /// Only the repair partial (FlowHealthControl.Repair.cs) can write, and only in repair mode,
     /// after preflight and explicit approval.
     /// </summary>
-    public partial class FlowHealthControl : PluginControlBase
+    public partial class FlowHealthControl : PluginControlBase, IHelpPlugin
     {
+        /// <summary>Publisher website, used by the XrmToolBox Help menu and the "by 365solution" link.</summary>
+        internal const string PublisherUrl = "https://www.365solution.dk/";
+        internal const string PublisherName = "365solution";
+
+        /// <summary>IHelpPlugin: opened by XrmToolBox's Help menu for this tool.</summary>
+        public string HelpUrl
+        {
+            get { return PublisherUrl; }
+        }
+
         private const string AllFlowsItem = "(All cloud flows in the environment)";
 
         // Toolbar

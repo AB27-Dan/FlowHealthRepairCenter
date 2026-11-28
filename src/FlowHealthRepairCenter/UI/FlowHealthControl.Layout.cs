@@ -118,6 +118,17 @@ namespace FlowHealthRepairCenter.UI
             _lblStatus = new ToolStripStatusLabel("Connect to an environment, choose a scope and click Run audit.") { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
             statusStrip.Items.Add(_lblStatus);
 
+            var version = typeof(FlowHealthControl).Assembly.GetName().Version;
+            var publisher = new ToolStripStatusLabel(string.Format("v{0}  ·  by {1}", version, PublisherName))
+            {
+                IsLink = true,
+                LinkBehavior = LinkBehavior.HoverUnderline,
+                Alignment = ToolStripItemAlignment.Right,
+                ToolTipText = "Flow Health & Repair Center by 365solution (Abhishek Bhansali) - " + PublisherUrl
+            };
+            publisher.Click += (s, e) => OpenUrl(PublisherUrl);
+            statusStrip.Items.Add(publisher);
+
             // Docking order: the Fill control is added first, then edges (last added docks first).
             Controls.Add(_tabs);
             Controls.Add(header);
