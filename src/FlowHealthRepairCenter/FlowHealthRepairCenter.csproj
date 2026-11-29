@@ -63,8 +63,13 @@
   -->
   <Target Name="DeployToXrmToolBox" AfterTargets="Build" Condition="'$(OS)' == 'Windows_NT' And ('$(DeployToXrmToolBox)' == 'true' Or ('$(DeployToXrmToolBox)' == '' And '$(Configuration)' == 'Debug'))">
     <MakeDir Directories="$(XrmToolBoxPluginsPath)" />
-    <Copy SourceFiles="$(TargetPath);$(TargetDir)$(TargetName).pdb" DestinationFolder="$(XrmToolBoxPluginsPath)" ContinueOnError="WarnAndContinue" />
-    <Message Importance="high" Text="FHRC: copied $(TargetFileName) to $(XrmToolBoxPluginsPath)" />
+    <!-- No retries: if XrmToolBox is open the file stays locked, so retrying only slows the build. -->
+    <Copy SourceFiles="$(TargetPath);$(TargetDir)$(TargetName).pdb" DestinationFolder="$(XrmToolBoxPluginsPath)" Retries="0" ContinueOnError="WarnAndContinue" />
+    <PropertyGroup>
+      <_FhrcDeployOk>$(MSBuildLastTaskResult)</_FhrcDeployOk>
+    </PropertyGroup>
+    <Message Condition="'$(_FhrcDeployOk)' == 'true'" Importance="high" Text="FHRC: copied $(TargetFileName) to $(XrmToolBoxPluginsPath)" />
+    <Warning Condition="'$(_FhrcDeployOk)' != 'true'" Text="FHRC: NOT deployed. XrmToolBox is probably open and locking $(TargetFileName) in $(XrmToolBoxPluginsPath). Close XrmToolBox and build again." />
   </Target>
 
 </Project>
