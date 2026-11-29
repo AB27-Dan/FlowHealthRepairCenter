@@ -47,6 +47,7 @@ jobs:
             if ($entries -notcontains 'lib/net48/Plugins/FlowHealthRepairCenter.dll') { throw "Plugin DLL is not under lib/net48/Plugins" }
             $dlls = $entries | Where-Object { $_ -like '*.dll' }
             if (@($dlls).Count -ne 1) { throw "Package must contain only FlowHealthRepairCenter.dll, found: $dlls" }
+            if ($entries -notcontains 'README.md') { throw "README.md is missing from the package" }
           } finally { $zip.Dispose() }
           Write-Host "OK: $($pkg.Name)"
 
