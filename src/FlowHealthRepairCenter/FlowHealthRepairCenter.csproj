@@ -11,13 +11,13 @@
       XrmToolBox convention: 1.YYYY.M.N. XrmToolBox compares this with the NuGet package version
       to offer updates, so raise it for every release (it can't stay 1.0.0.0).
     -->
-    <Version>1.2026.11.13</Version>
+    <Version>1.2026.11.14</Version>
     <AssemblyVersion>$(Version)</AssemblyVersion>
     <FileVersion>$(Version)</FileVersion>
     <Product>Flow Health &amp; Repair Center</Product>
     <Description>XrmToolBox tool that audits Power Automate cloud flows and their connection references.</Description>
     <Copyright>Copyright (c) 2026 365solution</Copyright>
-    <Company>365solution</Company>
+    <Company>Abhishek Bhansali</Company>
     <Authors>Abhishek Bhansali</Authors>
     <PackageProjectUrl>https://github.com/AB27-Dan/FlowHealthRepairCenter</PackageProjectUrl>
 
