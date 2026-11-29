@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  NuGet package for the XrmToolBox Tool Library.
+  Built by "dotnet pack" (see NuspecFile in FlowHealthRepairCenter.csproj); $version$ comes from <Version> in the .csproj.
+
+  XrmToolBox rules this package follows:
+    - Title, Version, Authors and Description are filled in.
+    - Tags start with "XrmToolBox" and contain more than just "XrmToolBox".
+    - The package version matches the assembly version (never 1.0.0.0, or XrmToolBox can't detect updates).
+    - Only our own DLL is shipped; the Dataverse SDK, Newtonsoft.Json and XrmToolBox assemblies come with XrmToolBox.
+    - Files go under lib\net48\Plugins.
+    - Depends on the XrmToolBox version the tool is built against (same as XrmToolBoxPackage in the .csproj).
+-->
+<package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
+  <metadata>
+    <id>FlowHealthRepairCenter</id>
+    <version>$version$</version>
+    <title>Flow Health &amp; Repair Center</title>
+    <authors>Abhishek Bhansali</authors>
+    <owners>365solution</owners>
+    <license type="expression">MIT</license>
+    <projectUrl>https://www.365solution.dk/</projectUrl>
+    <icon>images\icon.png</icon>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <summary>Find out why Power Automate cloud flows are broken and safely repair connection references.</summary>
+    <description>By Abhishek Bhansali, 365solution (www.365solution.dk). XrmToolBox tool for Power Automate cloud flows in Dataverse / Dynamics 365. Opens on a health dashboard (run success rate, failed runs, top failing flows, recent failures), turns flows on or off in bulk per solution, audits flows and connection references, checks connection health and run history, compares environments, and safely repairs broken connection references or flow states with preflight checks, explicit approval and verification. Read-only until you turn on repair mode.</description>
+    <releaseNotes>1.2026.11.8: author Abhishek Bhansali. 1.2026.11.7: icon combines the 365solution logo with a heartbeat line; author Abhi; www.365solution.dk link in the tool header. 1.2026.11.6: icon is the full 365solution logo. 1.2026.11.5: author Abhishek Bhansali. 1.2026.11.4: published by 365solution (www.365solution.dk); help link and "by 365solution" link in the tool. 1.2026.11.3: simpler dashboard with a verdict line and a plain-language Needs attention list (DLP/platform suspensions, flows turned off after failures, failing flows, connection problems, disabled owners) and translated error messages. 1.2026.11.2: health dashboard (Dataverse FlowRun or Power Automate API), bulk on/off by solution with child-flow ordering. First release: audit rules FHRC001-FHRC015, connection health, run history, safe repair with preflight and rollback plans, environment compare, CSV/JSON reports.</releaseNotes>
+    <copyright>Copyright (c) 2026 365solution</copyright>
+    <tags>XrmToolBox Plugin PowerAutomate Troubleshooting Monitoring Flow CloudFlows ConnectionReference Dataverse Dynamics365 Audit Repair Dashboard BulkActivate 365solution</tags>
+    <dependencies>
+      <group targetFramework=".NETFramework4.8">
+        <dependency id="XrmToolBox" version="1.2025.10.74" />
+      </group>
+    </dependencies>
+  </metadata>
+  <files>
+    <file src="bin\$configuration$\net48\FlowHealthRepairCenter.dll" target="lib\net48\Plugins" />
+    <file src="icon.png" target="images" />
+  </files>
+</package>

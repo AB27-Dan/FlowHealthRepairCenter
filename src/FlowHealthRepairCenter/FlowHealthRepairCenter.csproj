@@ -1,0 +1,70 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>Library</OutputType>
+    <LangVersion>7.3</LangVersion>
+    <AssemblyName>FlowHealthRepairCenter</AssemblyName>
+    <RootNamespace>FlowHealthRepairCenter</RootNamespace>
+
+    <!--
+      XrmToolBox convention: 1.YYYY.M.N. XrmToolBox compares this with the NuGet package version
+      to offer updates, so raise it for every release (it can't stay 1.0.0.0).
+    -->
+    <Version>1.2026.11.8</Version>
+    <AssemblyVersion>$(Version)</AssemblyVersion>
+    <FileVersion>$(Version)</FileVersion>
+    <Product>Flow Health &amp; Repair Center</Product>
+    <Description>XrmToolBox tool that audits Power Automate cloud flows and their connection references.</Description>
+    <Copyright>Copyright (c) 2026 365solution</Copyright>
+    <Company>365solution</Company>
+    <Authors>Abhishek Bhansali</Authors>
+    <PackageProjectUrl>https://www.365solution.dk/</PackageProjectUrl>
+
+    <!-- Plugin DLL only: XrmToolBox already ships the SDK, Newtonsoft.Json and its own assemblies. -->
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+
+    <!-- "dotnet pack -c Release" builds the XrmToolBox NuGet package from the .nuspec. -->
+    <IsPackable>true</IsPackable>
+    <NuspecFile>FlowHealthRepairCenter.nuspec</NuspecFile>
+    <NuspecProperties>version=$(Version);configuration=$(Configuration)</NuspecProperties>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Brings XrmToolBox.Extensibility, McTools.Xrm.Connection and Microsoft.CrmSdk.CoreAssemblies. -->
+    <PackageReference Include="XrmToolBoxPackage" Version="1.2025.10.74" />
+
+    <!-- XrmToolBox.Extensibility 1.2025.10.74 is compiled against this version (the package only requires 1.2025.7.63). -->
+    <PackageReference Include="MscrmTools.Xrm.Connection" Version="1.2025.9.64" />
+
+    <!-- Compile-time only; the copy shipped with XrmToolBox is used at runtime. -->
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4">
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="System.ComponentModel.Composition" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Windows.Forms.DataVisualization" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="FlowHealthRepairCenter.Tests" />
+  </ItemGroup>
+
+  <!--
+    Copies the plugin into the XrmToolBox Plugins folder after a build.
+    Runs for Debug builds by default; see Directory.Build.props. Close XrmToolBox first:
+    a running XrmToolBox locks the DLL.
+  -->
+  <Target Name="DeployToXrmToolBox" AfterTargets="Build" Condition="'$(OS)' == 'Windows_NT' And ('$(DeployToXrmToolBox)' == 'true' Or ('$(DeployToXrmToolBox)' == '' And '$(Configuration)' == 'Debug'))">
+    <MakeDir Directories="$(XrmToolBoxPluginsPath)" />
+    <Copy SourceFiles="$(TargetPath);$(TargetDir)$(TargetName).pdb" DestinationFolder="$(XrmToolBoxPluginsPath)" ContinueOnError="WarnAndContinue" />
+    <Message Importance="high" Text="FHRC: copied $(TargetFileName) to $(XrmToolBoxPluginsPath)" />
+  </Target>
+
+</Project>
