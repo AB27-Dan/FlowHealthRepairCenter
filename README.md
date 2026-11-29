@@ -132,7 +132,7 @@ The package is defined in `src/FlowHealthRepairCenter/FlowHealthRepairCenter.nus
 3. **Publish to nuget.org.** Upload the `.nupkg` at nuget.org → Upload, or run `dotnet nuget push nupkg/FlowHealthRepairCenter.<version>.nupkg --api-key <your key> --source https://api.nuget.org/v3/index.json`.
 4. **Register once on XrmToolBox.** Wait until nuget.org has finished indexing the package, then enter the package ID `FlowHealthRepairCenter` at https://www.xrmtoolbox.com/plugins/new/. After an administrator approves it, it appears in the Tool Library; later versions published to nuget.org show up as updates automatically.
 
-The package uses `<iconUrl>` pointing at `icon.png` in this public repository instead of an embedded `<icon>`: nuget.org serves embedded icons as `application/octet-stream`, and the XrmToolBox portal rejects that with "Logo Url is not valid". NuGet's NU5048 deprecation warning for `iconUrl` is expected. The project URL is this repository, whose README documents the tool, as the XrmToolBox portal requires.
+The package uses `<iconUrl>` pointing at `icon.png` in this public repository (pinned to a commit, because nuget.org copies the icon only once and never picked it up from the `main` URL) instead of an embedded `<icon>`: nuget.org serves embedded icons as `application/octet-stream`, and the XrmToolBox portal rejects that with "Logo Url is not valid". NuGet's NU5048 deprecation warning for `iconUrl` is expected. The project URL is this repository, whose README documents the tool, as the XrmToolBox portal requires.
 
 ## Publisher
 
