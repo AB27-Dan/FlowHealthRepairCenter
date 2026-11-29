@@ -28,7 +28,7 @@ namespace FlowHealthRepairCenter.UI
     {
         /// <summary>Publisher website, used by the XrmToolBox Help menu and the "by 365solution" link.</summary>
         internal const string PublisherUrl = "https://www.365solution.dk/";
-        internal const string PublisherName = "365solution";
+        internal const string PublisherName = "Abhishek Bhansali";
         internal const string PublisherSite = "www.365solution.dk";
         internal const string AuthorName = "Abhishek Bhansali";
 
