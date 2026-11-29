@@ -51,6 +51,20 @@ jobs:
           } finally { $zip.Dispose() }
           Write-Host "OK: $($pkg.Name)"
 
+      # nuget.org copies the icon from iconUrl once, when it validates the package, and the
+      # XrmToolBox portal rejects a missing or non-image icon ("Logo Url is not valid").
+      # Never produce a package whose iconUrl doesn't currently serve an image.
+      - name: Check icon URL
+        shell: pwsh
+        run: |
+          [xml]$spec = Get-Content src/FlowHealthRepairCenter/FlowHealthRepairCenter.nuspec
+          $url = $spec.package.metadata.iconUrl
+          if (-not $url) { throw "iconUrl is missing from the nuspec" }
+          $resp = Invoke-WebRequest -Uri $url -Method Get -UseBasicParsing
+          $type = "$($resp.Headers['Content-Type'])"
+          Write-Host "iconUrl $url -> $($resp.StatusCode) $type"
+          if ($resp.StatusCode -ne 200 -or $type -notlike 'image/*') { throw "iconUrl must return 200 with an image content type" }
+
       - name: Upload NuGet package
         if: success()
         uses: actions/upload-artifact@v4
