@@ -21,6 +21,7 @@
     <license type="expression">MIT</license>
     <projectUrl>https://www.365solution.dk/</projectUrl>
     <icon>images\icon.png</icon>
+    <readme>README.md</readme>
     <requireLicenseAcceptance>false</requireLicenseAcceptance>
     <summary>Find out why Power Automate cloud flows are broken and safely repair connection references.</summary>
     <description>By Abhishek Bhansali, 365solution (www.365solution.dk). XrmToolBox tool for Power Automate cloud flows in Dataverse / Dynamics 365. Opens on a health dashboard (run success rate, failed runs, top failing flows, recent failures), turns flows on or off in bulk per solution, audits flows and connection references, checks connection health and run history, compares environments, and safely repairs broken connection references or flow states with preflight checks, explicit approval and verification. Read-only until you turn on repair mode.</description>
@@ -36,5 +37,6 @@
   <files>
     <file src="bin\$configuration$\net48\FlowHealthRepairCenter.dll" target="lib\net48\Plugins" />
     <file src="icon.png" target="images" />
+    <file src="NUGET-README.md" target="README.md" />
   </files>
 </package>
