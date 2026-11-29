@@ -11,7 +11,7 @@
       XrmToolBox convention: 1.YYYY.M.N. XrmToolBox compares this with the NuGet package version
       to offer updates, so raise it for every release (it can't stay 1.0.0.0).
     -->
-    <Version>1.2026.11.8</Version>
+    <Version>1.2026.11.9</Version>
     <AssemblyVersion>$(Version)</AssemblyVersion>
     <FileVersion>$(Version)</FileVersion>
     <Product>Flow Health &amp; Repair Center</Product>
@@ -63,8 +63,13 @@
   -->
   <Target Name="DeployToXrmToolBox" AfterTargets="Build" Condition="'$(OS)' == 'Windows_NT' And ('$(DeployToXrmToolBox)' == 'true' Or ('$(DeployToXrmToolBox)' == '' And '$(Configuration)' == 'Debug'))">
     <MakeDir Directories="$(XrmToolBoxPluginsPath)" />
-    <Copy SourceFiles="$(TargetPath);$(TargetDir)$(TargetName).pdb" DestinationFolder="$(XrmToolBoxPluginsPath)" ContinueOnError="WarnAndContinue" />
-    <Message Importance="high" Text="FHRC: copied $(TargetFileName) to $(XrmToolBoxPluginsPath)" />
+    <!-- No retries: if XrmToolBox is open the file stays locked, so retrying only slows the build. -->
+    <Copy SourceFiles="$(TargetPath);$(TargetDir)$(TargetName).pdb" DestinationFolder="$(XrmToolBoxPluginsPath)" Retries="0" ContinueOnError="WarnAndContinue" />
+    <PropertyGroup>
+      <_FhrcDeployOk>$(MSBuildLastTaskResult)</_FhrcDeployOk>
+    </PropertyGroup>
+    <Message Condition="'$(_FhrcDeployOk)' == 'true'" Importance="high" Text="FHRC: copied $(TargetFileName) to $(XrmToolBoxPluginsPath)" />
+    <Warning Condition="'$(_FhrcDeployOk)' != 'true'" Text="FHRC: NOT deployed. XrmToolBox is probably open and locking $(TargetFileName) in $(XrmToolBoxPluginsPath). Close XrmToolBox and build again." />
   </Target>
 
 </Project>
