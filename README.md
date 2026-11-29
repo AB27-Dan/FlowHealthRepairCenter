@@ -1,3 +1,5 @@
+<img src="src/FlowHealthRepairCenter/icon.png" width="80" alt="Flow Health & Repair Center icon" align="right" />
+
 # Flow Health & Repair Center (FHRC)
 
 [![build](https://github.com/AB27-Dan/FlowHealthRepairCenter/actions/workflows/build.yml/badge.svg)](https://github.com/AB27-Dan/FlowHealthRepairCenter/actions/workflows/build.yml)
@@ -7,6 +9,16 @@ An [XrmToolBox](https://www.xrmtoolbox.com/) tool for Power Automate cloud flows
 **Dashboard → Audit → Explain → Plan → Preflight → Approve → Execute → Verify → Report**
 
 The tool starts **read-only**. Nothing is ever changed unless you turn on repair mode, run preflight, tick each change, and confirm the target environment.
+
+By **Abhishek Bhansali**, [365solution](https://www.365solution.dk/).
+
+## Install and get started
+
+1. Open XrmToolBox (1.2025.10.74 or newer) and go to **Tool Library**.
+2. Search for **Flow Health** and click **Install**.
+3. Connect to a Dataverse / Dynamics 365 environment and open **Flow Health & Repair Center**.
+4. The **Dashboard** opens first and loads automatically. Click **Run audit** to check flows and connection references.
+5. Optional: choose **Power Platform → Sign in (device code)** to add connection health and run history from the Power Automate API.
 
 ## Features
 
@@ -118,9 +130,9 @@ The package is defined in `src/FlowHealthRepairCenter/FlowHealthRepairCenter.nus
    dotnet pack src/FlowHealthRepairCenter/FlowHealthRepairCenter.csproj -c Release --no-build -o nupkg
    ```
 3. **Publish to nuget.org.** Upload the `.nupkg` at nuget.org → Upload, or run `dotnet nuget push nupkg/FlowHealthRepairCenter.<version>.nupkg --api-key <your key> --source https://api.nuget.org/v3/index.json`.
-4. **Submit to XrmToolBox.** Submit the tool on xrmtoolbox.com. After it's approved it appears in the Tool Library; later versions published to nuget.org show up as updates.
+4. **Register once on XrmToolBox.** Wait until nuget.org has finished indexing the package, then enter the package ID `FlowHealthRepairCenter` at https://www.xrmtoolbox.com/plugins/new/. After an administrator approves it, it appears in the Tool Library; later versions published to nuget.org show up as updates automatically.
 
-The package's project URL points to this GitHub repository. Make the repository public (or change `projectUrl`) before publishing, otherwise the link on nuget.org and in XrmToolBox gives a 404.
+The package uses `<iconUrl>` pointing at `icon.png` in this public repository instead of an embedded `<icon>`: nuget.org serves embedded icons as `application/octet-stream`, and the XrmToolBox portal rejects that with "Logo Url is not valid". NuGet's NU5048 deprecation warning for `iconUrl` is expected. The project URL is this repository, whose README documents the tool, as the XrmToolBox portal requires.
 
 ## Publisher
 
