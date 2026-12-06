@@ -109,10 +109,11 @@ namespace FlowHealthRepairCenter.UI
             _tabFlows = new TabPage("Flows");
             _tabReferences = new TabPage("Connection references");
             _tabFindings = new TabPage("Findings");
+            _tabTriggers = new TabPage("Triggers") { ToolTipText = "Dataverse trigger registrations and their owners: flows that are On but can't start" };
             _tabRepair = new TabPage("Repair plan");
             _tabExecutions = new TabPage("Executions");
             _tabCompare = new TabPage("Compare");
-            _tabs.TabPages.AddRange(new[] { _tabDashboard, _tabFlows, _tabReferences, _tabFindings, _tabBulk, _tabRepair, _tabExecutions, _tabCompare });
+            _tabs.TabPages.AddRange(new[] { _tabDashboard, _tabFlows, _tabReferences, _tabFindings, _tabTriggers, _tabBulk, _tabRepair, _tabExecutions, _tabCompare });
 
             _dashboard = new DashboardView { Dock = DockStyle.Fill };
             _tabDashboard.Controls.Add(_dashboard);
@@ -121,6 +122,7 @@ namespace FlowHealthRepairCenter.UI
             BuildReferencesTab();
             _gridFindings = CreateGrid();
             _tabFindings.Controls.Add(_gridFindings);
+            BuildTriggersTab();
             BuildRepairTab();
             BuildExecutionsTab();
             BuildCompareTab();

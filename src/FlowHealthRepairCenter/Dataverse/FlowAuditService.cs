@@ -40,14 +40,16 @@ namespace FlowHealthRepairCenter.Dataverse
         private readonly WorkflowRepository _workflows;
         private readonly ConnectionReferenceRepository _references;
         private readonly AuditEngine _engine;
+        private readonly TriggerRegistrationRepository _triggers;
 
         public FlowAuditService(IOrganizationService service)
-            : this(new WorkflowRepository(service), new ConnectionReferenceRepository(service), AuditEngine.CreateDefault())
+            : this(new WorkflowRepository(service), new ConnectionReferenceRepository(service), AuditEngine.CreateDefault(), new TriggerRegistrationRepository(service))
         {
         }
 
-        public FlowAuditService(WorkflowRepository workflows, ConnectionReferenceRepository references, AuditEngine engine)
+        public FlowAuditService(WorkflowRepository workflows, ConnectionReferenceRepository references, AuditEngine engine, TriggerRegistrationRepository triggers = null)
         {
+            _triggers = triggers;
             if (workflows == null) throw new ArgumentNullException("workflows");
             if (references == null) throw new ArgumentNullException("references");
             if (engine == null) throw new ArgumentNullException("engine");
@@ -119,6 +121,37 @@ namespace FlowHealthRepairCenter.Dataverse
                 flow.References.AddRange(parsed.References);
                 flow.ChildFlowIds.Clear();
                 flow.ChildFlowIds.AddRange(parsed.ChildFlowIds);
+                flow.DataverseTrigger = parsed.DataverseTrigger;
+                flow.TriggerConditions.Clear();
+                flow.TriggerConditions.AddRange(parsed.TriggerConditions);
+            }
+
+            var registrations = new List<TriggerRegistrationInfo>();
+            var triggersChecked = false;
+            string triggersNote;
+            if (_triggers == null)
+            {
+                triggersNote = "Not checked.";
+            }
+            else
+            {
+                report(86, "Reading Dataverse trigger registrations...");
+                try
+                {
+                    registrations = _triggers.GetActive(cancellationToken);
+                    LinkRegistrations(registrations, flows);
+                    triggersChecked = true;
+                    triggersNote = string.Format("Checked {0} trigger registrations.", registrations.Count);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    // Reading callbackregistration usually needs the System Administrator role.
+                    triggersNote = "Not checked (trigger registrations could not be read; System Administrator is usually needed): " + ex.Message;
+                }
             }
 
             var healthChecked = false;
@@ -157,7 +190,11 @@ namespace FlowHealthRepairCenter.Dataverse
             }
 
             report(95, "Running audit rules...");
-            var context = new AuditContext(flows, references, request.Solution == null, healthChecked);
+            var context = new AuditContext(flows, references, request.Solution == null, healthChecked)
+            {
+                TriggerRegistrations = registrations,
+                TriggerRegistrationsChecked = triggersChecked
+            };
             var findings = _engine.Run(context);
 
             report(100, "Audit complete.");
@@ -175,8 +212,25 @@ namespace FlowHealthRepairCenter.Dataverse
                 EnvironmentId = request.EnvironmentId,
                 SolutionUniqueName = request.Solution != null ? request.Solution.UniqueName : null,
                 ConnectionHealthChecked = healthChecked,
-                ConnectionHealthNote = healthNote
+                ConnectionHealthNote = healthNote,
+                TriggerRegistrationsChecked = triggersChecked,
+                TriggerRegistrationsNote = triggersNote,
+                TriggerRegistrations = registrations
             };
+        }
+
+        /// <summary>Sets the flow name on registrations whose name links them to an audited flow.</summary>
+        internal static void LinkRegistrations(IList<TriggerRegistrationInfo> registrations, IList<FlowInventoryItem> flows)
+        {
+            var names = flows.GroupBy(f => f.WorkflowId).ToDictionary(g => g.Key, g => g.First().Name);
+            foreach (var registration in registrations)
+            {
+                string name;
+                if (registration.WorkflowId.HasValue && names.TryGetValue(registration.WorkflowId.Value, out name))
+                {
+                    registration.FlowName = name;
+                }
+            }
         }
     }
 }

@@ -95,6 +95,7 @@ namespace FlowHealthRepairCenter.Core.Models
             PerFlow = new List<FlowRunSummary>();
             RecentFailures = new List<RunFailure>();
             Flows = new List<DashboardFlow>();
+            SilentFlows = new List<SilentFlowInfo>();
             RefreshedUtc = DateTime.UtcNow;
         }
 
@@ -145,5 +146,75 @@ namespace FlowHealthRepairCenter.Core.Models
         }
 
         public int FlowsWithFailures { get; set; }
+
+        /// <summary>On flows that didn't run while the table they watch had new or changed rows.</summary>
+        public List<SilentFlowInfo> SilentFlows { get; private set; }
+
+        /// <summary>How the silent-flow check ran, or why it didn't.</summary>
+        public string SilentCheckNote { get; set; }
+    }
+
+    /// <summary>A flow with a Dataverse trigger, taken from the last audit, for the silent-flow check.</summary>
+    public sealed class SilentFlowCandidate
+    {
+        public Guid WorkflowId { get; set; }
+        public string TableName { get; set; }
+        public int? Message { get; set; }
+        public int? Scope { get; set; }
+        public bool HasRowFilter { get; set; }
+
+        /// <summary>Run history in Dataverse only covers solution flows.</summary>
+        public bool InSolution { get; set; }
+
+        public static SilentFlowCandidate From(FlowInventoryItem flow)
+        {
+            if (flow == null || flow.DataverseTrigger == null || string.IsNullOrEmpty(flow.DataverseTrigger.TableName))
+            {
+                return null;
+            }
+
+            return new SilentFlowCandidate
+            {
+                WorkflowId = flow.WorkflowId,
+                TableName = flow.DataverseTrigger.TableName,
+                Message = flow.DataverseTrigger.Message,
+                Scope = flow.DataverseTrigger.Scope,
+                HasRowFilter = !string.IsNullOrWhiteSpace(flow.DataverseTrigger.FilterExpression) || flow.TriggerConditions.Count > 0,
+                InSolution = flow.Solutions.Count > 0
+            };
+        }
+    }
+
+    /// <summary>Result of counting rows in a table.</summary>
+    public sealed class TableRowCount
+    {
+        public long Rows { get; set; }
+
+        /// <summary>True when the count hit the aggregate limit; <see cref="Rows"/> is then a lower bound.</summary>
+        public bool AtLeast { get; set; }
+    }
+
+    /// <summary>An On flow with no runs while the table it watches was busy.</summary>
+    public sealed class SilentFlowInfo
+    {
+        public Guid WorkflowId { get; set; }
+        public string TableName { get; set; }
+        public DateTime SinceUtc { get; set; }
+        public long Rows { get; set; }
+        public bool AtLeast { get; set; }
+
+        /// <summary>"new" or "new or changed".</summary>
+        public string RowKind { get; set; }
+
+        /// <summary>True when rows were counted without the flow's filter or scope, so some may not qualify.</summary>
+        public bool Approximate { get; set; }
+
+        public string Describe()
+        {
+            return string.Format(
+                "No runs since {0:yyyy-MM-dd HH:mm} UTC, while {1}{2:N0} {3} row(s) appeared in table '{4}'{5}.",
+                SinceUtc, AtLeast ? "at least " : string.Empty, Rows, RowKind, TableName,
+                Approximate ? " (counted without the flow's row filter, scope or trigger conditions)" : string.Empty);
+        }
     }
 }

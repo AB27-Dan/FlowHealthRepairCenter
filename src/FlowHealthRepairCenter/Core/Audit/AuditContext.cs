@@ -42,6 +42,32 @@ namespace FlowHealthRepairCenter.Core.Audit
         /// <summary>True when <see cref="ConnectionReferenceInfo.HealthState"/> values come from a real check.</summary>
         public bool ConnectionHealthChecked { get; private set; }
 
+        /// <summary>True when <see cref="TriggerRegistrations"/> was read from Dataverse.</summary>
+        public bool TriggerRegistrationsChecked { get; set; }
+
+        private IReadOnlyList<TriggerRegistrationInfo> _triggerRegistrations = new List<TriggerRegistrationInfo>();
+
+        /// <summary>Active Dataverse trigger registrations (callbackregistration rows) of the environment.</summary>
+        public IReadOnlyList<TriggerRegistrationInfo> TriggerRegistrations
+        {
+            get { return _triggerRegistrations; }
+            set { _triggerRegistrations = value ?? new List<TriggerRegistrationInfo>(); }
+        }
+
+        /// <summary>Registrations whose name links them to this flow.</summary>
+        public IReadOnlyList<TriggerRegistrationInfo> RegistrationsFor(Guid workflowId)
+        {
+            return System.Linq.Enumerable.ToList(System.Linq.Enumerable.Where(_triggerRegistrations, r => r.WorkflowId == workflowId));
+        }
+
+        /// <summary>Registrations on a table whose name (older format) doesn't identify a flow.</summary>
+        public IReadOnlyList<TriggerRegistrationInfo> UnlinkedRegistrationsOn(string table)
+        {
+            return System.Linq.Enumerable.ToList(System.Linq.Enumerable.Where(
+                _triggerRegistrations,
+                r => !r.WorkflowId.HasValue && string.Equals(r.EntityName, table, StringComparison.OrdinalIgnoreCase)));
+        }
+
         public ConnectionReferenceInfo FindReference(string logicalName)
         {
             if (string.IsNullOrWhiteSpace(logicalName))

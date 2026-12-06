@@ -41,7 +41,14 @@ namespace FlowHealthRepairCenter.Core.Audit
                 new InactiveConnectionReferenceRule(),
                 new UnclassifiedConnectorEntryRule(),
                 new ConnectionUnusableRule(),
-                new ConnectionNotVerifiableRule()
+                new ConnectionNotVerifiableRule(),
+                new MissingTriggerRegistrationRule(),
+                new TriggerOwnerDisabledRule(),
+                new TriggerOwnerUnlicensedRule(),
+                new DuplicateTriggerRegistrationRule(),
+                new TriggerScopeUserRule(),
+                new TriggerConditionAlwaysFalseRule(),
+                new OwnerNotLicensedRule()
             });
         }
 
