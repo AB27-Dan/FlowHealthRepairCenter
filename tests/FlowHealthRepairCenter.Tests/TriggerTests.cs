@@ -124,11 +124,11 @@ namespace FlowHealthRepairCenter.Tests
                 DefinitionLoaded = true,
                 DataverseTrigger = new DataverseTriggerInfo { TableName = table, Message = 1, Scope = scope }
             };
-            flow.Solutions.Add("MediaSolution");
+            flow.Solutions.Add("SampleSolution");
             return flow;
         }
 
-        private static TriggerRegistrationInfo Registration(FlowInventoryItem flow, bool disabled = false, bool licensed = true, int accessMode = 0, string owner = "Admin 5")
+        private static TriggerRegistrationInfo Registration(FlowInventoryItem flow, bool disabled = false, bool licensed = true, int accessMode = 0, string owner = "Trigger Owner")
         {
             return new TriggerRegistrationInfo
             {
@@ -142,7 +142,7 @@ namespace FlowHealthRepairCenter.Tests
                 OwnerIsLicensed = licensed,
                 OwnerAccessMode = accessMode,
                 WorkflowId = flow != null ? flow.WorkflowId : (Guid?)null,
-                ModifiedOn = new DateTime(2026, 9, 24, 11, 57, 29, DateTimeKind.Utc)
+                ModifiedOn = new DateTime(2026, 1, 15, 10, 0, 0, DateTimeKind.Utc)
             };
         }
 
@@ -159,7 +159,7 @@ namespace FlowHealthRepairCenter.Tests
         [Fact]
         public void Healthy_registration_gives_no_trigger_findings()
         {
-            var flow = TriggerFlow("Create media");
+            var flow = TriggerFlow("Handle new notes");
             var findings = Audit(new[] { flow }, new[] { Registration(flow, owner: "Service Account") });
 
             Assert.DoesNotContain(findings, f => f.RuleId.CompareTo("FHRC016") >= 0 && f.RuleId.CompareTo("FHRC022") <= 0);
@@ -168,20 +168,20 @@ namespace FlowHealthRepairCenter.Tests
         [Fact]
         public void Unlicensed_administrative_registration_owner_is_high()
         {
-            var flow = TriggerFlow("Create media");
+            var flow = TriggerFlow("Handle new notes");
             var findings = Audit(new[] { flow }, new[] { Registration(flow, licensed: false, accessMode: 1) });
 
             var finding = Assert.Single(findings, f => f.RuleId == "FHRC018");
             Assert.Equal(Severity.High, finding.Severity);
-            Assert.Equal("Admin 5", finding.Evidence["registrationOwner"]);
+            Assert.Equal("Trigger Owner", finding.Evidence["registrationOwner"]);
             Assert.Equal("Not licensed, Administrative", finding.Evidence["ownerState"]);
-            Assert.Equal("2026-09-24", finding.Evidence["registeredOn"]);
+            Assert.Equal("2026-01-15", finding.Evidence["registeredOn"]);
         }
 
         [Fact]
         public void Disabled_registration_owner_is_critical_even_when_flow_owner_is_fine()
         {
-            var flow = TriggerFlow("Create media");
+            var flow = TriggerFlow("Handle new notes");
             var findings = Audit(new[] { flow }, new[] { Registration(flow, disabled: true) });
 
             Assert.Equal(Severity.Critical, Assert.Single(findings, f => f.RuleId == "FHRC017").Severity);
@@ -191,7 +191,7 @@ namespace FlowHealthRepairCenter.Tests
         [Fact]
         public void On_flow_without_registration_is_critical()
         {
-            var flow = TriggerFlow("Create media");
+            var flow = TriggerFlow("Handle new notes");
             var finding = Assert.Single(Audit(new[] { flow }, new TriggerRegistrationInfo[0]), f => f.RuleId == "FHRC016");
 
             Assert.Equal(Severity.Critical, finding.Severity);
@@ -201,7 +201,7 @@ namespace FlowHealthRepairCenter.Tests
         [Fact]
         public void Missing_registration_is_only_a_warning_when_unlinked_registrations_exist_on_the_table()
         {
-            var flow = TriggerFlow("Create media");
+            var flow = TriggerFlow("Handle new notes");
             var finding = Assert.Single(Audit(new[] { flow }, new[] { Registration(null) }), f => f.RuleId == "FHRC016");
 
             Assert.Equal(Severity.Warning, finding.Severity);
@@ -221,8 +221,8 @@ namespace FlowHealthRepairCenter.Tests
         [Fact]
         public void Two_registrations_for_one_flow_are_duplicates()
         {
-            var flow = TriggerFlow("Create media");
-            var findings = Audit(new[] { flow }, new[] { Registration(flow), Registration(flow, owner: "Admin 4") });
+            var flow = TriggerFlow("Handle new notes");
+            var findings = Audit(new[] { flow }, new[] { Registration(flow), Registration(flow, owner: "Second Owner") });
 
             Assert.Single(findings, f => f.RuleId == "FHRC019");
         }
@@ -277,7 +277,7 @@ namespace FlowHealthRepairCenter.Tests
 
         private static DashboardFlow OnFlow(Guid id, DateTime? modified = null)
         {
-            return new DashboardFlow { WorkflowId = id, Name = "Create media", State = FlowState.On, ModifiedOn = modified ?? DateTime.UtcNow.AddDays(-60) };
+            return new DashboardFlow { WorkflowId = id, Name = "Handle new notes", State = FlowState.On, ModifiedOn = modified ?? DateTime.UtcNow.AddDays(-60) };
         }
 
         private static SilentFlowCandidate Candidate(Guid id, int message = 1, bool filter = false, bool inSolution = true)
@@ -376,7 +376,7 @@ namespace FlowHealthRepairCenter.Tests
         [Fact]
         public void Silent_flow_with_trigger_owner_problem_is_one_critical_attention_item()
         {
-            var flow = TriggerFlow("Create media");
+            var flow = TriggerFlow("Handle new notes");
             var findings = Audit(new[] { flow }, new[] { Registration(flow, licensed: false, accessMode: 1) });
             var audit = new AuditSnapshot("DEV", "https://dev.crm.dynamics.com", "All cloud flows", "test", new[] { flow }, new List<ConnectionReferenceInfo>(), findings);
 
@@ -387,7 +387,7 @@ namespace FlowHealthRepairCenter.Tests
             Assert.Equal(AttentionLevel.Critical, item.Level);
             Assert.StartsWith("Not triggering:", item.Problem);
             Assert.Contains("12 new row(s)", item.Explanation);
-            Assert.Contains("Admin 5", item.Explanation);
+            Assert.Contains("Trigger Owner", item.Explanation);
         }
 
         [Fact]
