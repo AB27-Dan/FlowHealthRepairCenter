@@ -50,7 +50,7 @@ namespace FlowHealthRepairCenter.Dataverse
             // Owner details (disabled users). Team-owned flows simply have no match.
             var owner = query.AddLink("systemuser", "owninguser", "systemuserid", JoinOperator.LeftOuter);
             owner.EntityAlias = OwnerUserAlias;
-            owner.Columns = new ColumnSet("isdisabled");
+            owner.Columns = new ColumnSet("isdisabled", "islicensed", "accessmode", "applicationid");
 
             if (solutionId.HasValue)
             {
@@ -186,6 +186,20 @@ namespace FlowHealthRepairCenter.Dataverse
                         item.OwnerIsDisabled = (bool)value;
                     }
                 }
+
+                if (entity.Attributes.TryGetValue(OwnerUserAlias + ".islicensed", out raw))
+                {
+                    var aliased = raw as AliasedValue;
+                    var value = aliased != null ? aliased.Value : raw;
+                    if (value is bool)
+                    {
+                        item.OwnerIsLicensed = (bool)value;
+                    }
+                }
+
+                item.OwnerAccessMode = TriggerRegistrationRepository.ToInt(entity, OwnerUserAlias + ".accessmode");
+                var applicationId = QueryPaging.GetAliased<Guid>(entity, OwnerUserAlias, "applicationid");
+                item.OwnerIsApplicationUser = applicationId != Guid.Empty;
             }
 
             return item;

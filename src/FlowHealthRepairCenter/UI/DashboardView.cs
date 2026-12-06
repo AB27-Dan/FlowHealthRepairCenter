@@ -252,7 +252,9 @@ namespace FlowHealthRepairCenter.UI
                 ((Period)_cboPeriod.SelectedItem).Text.ToLowerInvariant(),
                 data.RunSource,
                 data.RefreshedUtc.ToLocalTime());
-            _lblSource.ToolTipText = data.RunSourceNote;
+            _lblSource.ToolTipText = string.IsNullOrEmpty(data.SilentCheckNote)
+                ? data.RunSourceNote
+                : data.RunSourceNote + Environment.NewLine + data.SilentCheckNote;
 
             BindRunsChart(data);
             BindFailingChart(data);
@@ -287,6 +289,10 @@ namespace FlowHealthRepairCenter.UI
                 ? "Connections were not checked: run an audit (signed in to Power Platform) to include them."
                 : _audit.ConnectionHealthChecked ? "Includes connection checks from the audit at " + _audit.CapturedOnUtc.ToLocalTime().ToString("HH:mm") + "."
                 : "Includes the audit at " + _audit.CapturedOnUtc.ToLocalTime().ToString("HH:mm") + "; sign in to Power Platform to also test connections.";
+            if (_audit != null && !_audit.TriggerRegistrationsChecked)
+            {
+                auditHint += " Trigger registrations weren't checked (needs System Administrator).";
+            }
 
             if (urgent > 0)
             {

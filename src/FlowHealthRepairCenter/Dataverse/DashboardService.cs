@@ -30,6 +30,9 @@ namespace FlowHealthRepairCenter.Dataverse
         public FlowRunClient ApiFallback { get; set; }
         public string EnvironmentId { get; set; }
         public int ApiFallbackMaxFlows { get; set; }
+
+        /// <summary>Flows with a Dataverse trigger, from the last audit of the same scope (silent-flow check).</summary>
+        public IList<SilentFlowCandidate> SilentCandidates { get; set; }
     }
 
     /// <summary>
@@ -93,6 +96,22 @@ namespace FlowHealthRepairCenter.Dataverse
             return result;
         }
 
+        /// <summary>Counts table activity for On flows without runs. Never fails the dashboard.</summary>
+        private void CheckSilentFlows(DashboardData data, DashboardRequest request, Action<int, string> report)
+        {
+            try
+            {
+                report(85, "Checking for flows that are On but not triggering...");
+                var counter = new TableActivityCounter(_service);
+                SilentFlowDetector.Detect(data, request.SilentCandidates, counter.Count);
+            }
+            catch (Exception ex)
+            {
+                data.SilentFlows.Clear();
+                data.SilentCheckNote = "Silent-flow check failed: " + ex.Message;
+            }
+        }
+
         public DashboardData Load(DashboardRequest request, CancellationToken cancellationToken, Action<int, string> progress)
         {
             var report = progress ?? ((p, m) => { });
@@ -146,6 +165,7 @@ namespace FlowHealthRepairCenter.Dataverse
                     data.RunSourceNote = result.Truncated
                         ? string.Format("Only the first {0:N0} runs were read; counts are a lower bound. Shorten the period for exact numbers.", request.MaxRuns)
                         : "Run history of solution flows stored in Dataverse.";
+                    CheckSilentFlows(data, request, report);
                     report(100, "Dashboard ready.");
                     return data;
                 }
@@ -205,6 +225,7 @@ namespace FlowHealthRepairCenter.Dataverse
                 }
 
                 RunStatisticsBuilder.Fill(data, runs, names, fromUtc, toUtc, restrictToKnownFlows: true);
+                data.SilentCheckNote = "Silent-flow check skipped: it needs run history from the Dataverse FlowRun table.";
                 data.RunSource = "Power Automate API (sample)";
                 data.Truncated = true;
                 data.RunSourceNote = string.Format(

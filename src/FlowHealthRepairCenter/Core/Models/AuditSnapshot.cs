@@ -16,6 +16,7 @@ namespace FlowHealthRepairCenter.Core.Models
             Flows = new List<FlowInventoryItem>();
             ConnectionReferences = new List<ConnectionReferenceInfo>();
             Findings = new List<AuditFinding>();
+            TriggerRegistrations = new List<TriggerRegistrationInfo>();
         }
 
         public AuditSnapshot(
@@ -36,6 +37,7 @@ namespace FlowHealthRepairCenter.Core.Models
             Flows = flows ?? new List<FlowInventoryItem>();
             ConnectionReferences = connectionReferences ?? new List<ConnectionReferenceInfo>();
             Findings = findings ?? new List<AuditFinding>();
+            TriggerRegistrations = new List<TriggerRegistrationInfo>();
         }
 
         [JsonProperty] public Guid SnapshotId { get; private set; }
@@ -59,6 +61,15 @@ namespace FlowHealthRepairCenter.Core.Models
 
         /// <summary>How the health check ran, or why it did not.</summary>
         public string ConnectionHealthNote { get; set; }
+
+        /// <summary>True when Dataverse trigger registrations (callbackregistration) were read.</summary>
+        public bool TriggerRegistrationsChecked { get; set; }
+
+        /// <summary>How the trigger registration check ran, or why it did not.</summary>
+        public string TriggerRegistrationsNote { get; set; }
+
+        /// <summary>Active trigger registrations of the environment, with their owners (never the callback URL).</summary>
+        public List<TriggerRegistrationInfo> TriggerRegistrations { get; set; }
 
         [JsonProperty] public IReadOnlyList<FlowInventoryItem> Flows { get; private set; }
         [JsonProperty] public IReadOnlyList<ConnectionReferenceInfo> ConnectionReferences { get; private set; }

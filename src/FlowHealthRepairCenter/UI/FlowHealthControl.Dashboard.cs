@@ -43,6 +43,15 @@ namespace FlowHealthRepairCenter.UI
                 EnvironmentId = EffectiveEnvironmentId()
             };
 
+            var audit = AuditMatchingScope(request.Solution);
+            if (audit != null)
+            {
+                request.SilentCandidates = audit.Flows
+                    .Select(SilentFlowCandidate.From)
+                    .Where(c => c != null)
+                    .ToList();
+            }
+
             SetBusy(true);
             WorkAsync(new WorkAsyncInfo
             {

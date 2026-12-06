@@ -16,6 +16,7 @@ namespace FlowHealthRepairCenter.Core.Parsing
             Error = error;
             References = references;
             ChildFlowIds = childFlowIds ?? new List<Guid>();
+            TriggerConditions = new List<string>();
         }
 
         public bool Success { get; private set; }
@@ -24,6 +25,12 @@ namespace FlowHealthRepairCenter.Core.Parsing
 
         /// <summary>Workflow ids of child flows called with the "Run a Child Flow" action.</summary>
         public IReadOnlyList<Guid> ChildFlowIds { get; private set; }
+
+        /// <summary>The Dataverse row trigger, or null when the flow has another kind of trigger.</summary>
+        public DataverseTriggerInfo DataverseTrigger { get; internal set; }
+
+        /// <summary>Trigger condition expressions of every trigger.</summary>
+        public IReadOnlyList<string> TriggerConditions { get; internal set; }
 
         public static FlowParseResult Succeeded(IReadOnlyList<FlowReferenceUsage> references, IReadOnlyList<Guid> childFlowIds = null)
         {
@@ -84,12 +91,16 @@ namespace FlowHealthRepairCenter.Core.Parsing
             var referencesToken = properties != null ? properties["connectionReferences"] : root["connectionReferences"];
 
             var results = new List<FlowReferenceUsage>();
-            var childFlows = FindChildFlows(properties != null ? properties["definition"] : root["definition"]);
+            var definition = properties != null ? properties["definition"] : root["definition"];
+            var childFlows = FindChildFlows(definition);
+            var triggers = definition != null ? definition["triggers"] as JObject : null;
+            var dataverseTrigger = FindDataverseTrigger(triggers);
+            var conditions = FindTriggerConditions(triggers);
 
             // A flow that only uses built-in actions (Recurrence, HTTP, Compose...) has no connector entries.
             if (referencesToken == null || referencesToken.Type == JTokenType.Null)
             {
-                return FlowParseResult.Succeeded(results, childFlows);
+                return WithTriggers(FlowParseResult.Succeeded(results, childFlows), dataverseTrigger, conditions);
             }
 
             var references = referencesToken as JObject;
@@ -143,7 +154,118 @@ namespace FlowHealthRepairCenter.Core.Parsing
                 results.Add(usage);
             }
 
-            return FlowParseResult.Succeeded(results, childFlows);
+            return WithTriggers(FlowParseResult.Succeeded(results, childFlows), dataverseTrigger, conditions);
+        }
+
+        private static FlowParseResult WithTriggers(FlowParseResult result, DataverseTriggerInfo trigger, IReadOnlyList<string> conditions)
+        {
+            result.DataverseTrigger = trigger;
+            result.TriggerConditions = conditions;
+            return result;
+        }
+
+        /// <summary>
+        /// Finds the Dataverse "When a row is added, modified or deleted" trigger: an
+        /// OpenApiConnectionWebhook trigger on the shared_commondataserviceforapps connector whose
+        /// parameters carry "subscriptionRequest/..." values.
+        /// </summary>
+        internal static DataverseTriggerInfo FindDataverseTrigger(JObject triggers)
+        {
+            if (triggers == null)
+            {
+                return null;
+            }
+
+            foreach (var property in triggers.Properties())
+            {
+                var trigger = property.Value as JObject;
+                if (trigger == null)
+                {
+                    continue;
+                }
+
+                var inputs = trigger["inputs"] as JObject;
+                var parameters = inputs != null ? inputs["parameters"] as JObject : null;
+                if (parameters == null)
+                {
+                    continue;
+                }
+
+                var apiId = (AsString(inputs.SelectToken("host.apiId")) ?? AsString(inputs.SelectToken("host.connectionName")) ?? string.Empty).ToLowerInvariant();
+                var table = AsString(parameters["subscriptionRequest/entityname"]);
+                if (table == null || (apiId.Length > 0 && !apiId.Contains("commondataserviceforapps")))
+                {
+                    continue;
+                }
+
+                return new DataverseTriggerInfo
+                {
+                    TriggerName = property.Name,
+                    TableName = table.Trim(),
+                    Message = AsInt(parameters["subscriptionRequest/message"]),
+                    Scope = AsInt(parameters["subscriptionRequest/scope"]),
+                    FilteringAttributes = AsString(parameters["subscriptionRequest/filteringattributes"]),
+                    FilterExpression = AsString(parameters["subscriptionRequest/filterexpression"])
+                };
+            }
+
+            return null;
+        }
+
+        /// <summary>Reads "conditions": [ { "expression": "@..." } ] from every trigger.</summary>
+        internal static IReadOnlyList<string> FindTriggerConditions(JObject triggers)
+        {
+            var found = new List<string>();
+            if (triggers == null)
+            {
+                return found;
+            }
+
+            foreach (var property in triggers.Properties())
+            {
+                var conditions = property.Value is JObject ? property.Value["conditions"] as JArray : null;
+                if (conditions == null)
+                {
+                    continue;
+                }
+
+                foreach (var condition in conditions.OfType<JObject>())
+                {
+                    var expression = AsString(condition["expression"]);
+                    if (expression != null)
+                    {
+                        found.Add(expression.Trim());
+                    }
+                }
+            }
+
+            return found;
+        }
+
+        private static readonly Regex AlwaysFalse = new Regex(
+            @"^@\s*(false|equals\(\s*(1\s*,\s*2|2\s*,\s*1|true\s*,\s*false|false\s*,\s*true)\s*\)|not\(\s*true\s*\))\s*$",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        /// <summary>True for trigger conditions that can never be true (for example "@false" or "@equals(1,2)").</summary>
+        public static bool IsAlwaysFalse(string expression)
+        {
+            return !string.IsNullOrWhiteSpace(expression) && AlwaysFalse.IsMatch(expression.Trim());
+        }
+
+        private static int? AsInt(JToken token)
+        {
+            if (token == null)
+            {
+                return null;
+            }
+
+            if (token.Type == JTokenType.Integer)
+            {
+                return token.Value<int>();
+            }
+
+            int value;
+            return token.Type == JTokenType.String && int.TryParse(token.Value<string>(), out value) ? value : (int?)null;
         }
 
         /// <summary>

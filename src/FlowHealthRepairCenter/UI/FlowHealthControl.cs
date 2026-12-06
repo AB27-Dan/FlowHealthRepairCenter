@@ -408,6 +408,7 @@ namespace FlowHealthRepairCenter.UI
             UpdateMetrics();
             BindReferences();
             ApplyFilters();
+            BindTriggers();
             UpdateEnvironmentLabel();
             UpdatePlatformLabel();
             UpdateCommandState();
@@ -573,6 +574,30 @@ namespace FlowHealthRepairCenter.UI
             AppendLine(_txtDetails, string.Format("State: {0}    Owner: {1}{2} ({3})", flow.State, flow.OwnerName, flow.OwnerIsDisabled == true ? " [disabled]" : string.Empty, flow.OwnerType));
             AppendLine(_txtDetails, string.Format("Solutions: {0}", flow.Solutions.Count > 0 ? string.Join(", ", flow.Solutions) : "(none besides Default)"));
             AppendLine(_txtDetails, string.Format("Managed: {0}    Modified: {1}", flow.IsManaged ? "Yes" : "No", flow.ModifiedOn.HasValue ? flow.ModifiedOn.Value.ToLocalTime().ToString("g") : "-"));
+            if (flow.DataverseTrigger != null)
+            {
+                var trigger = flow.DataverseTrigger;
+                AppendLine(_txtDetails, string.Format(
+                    "Dataverse trigger: table {0}, {1}, scope {2}{3}",
+                    trigger.TableName,
+                    (DataverseTriggerInfo.MessageName(trigger.Message) ?? "-").ToLowerInvariant(),
+                    DataverseTriggerInfo.ScopeName(trigger.Scope) ?? "-",
+                    string.IsNullOrEmpty(trigger.FilterExpression) ? string.Empty : ", row filter: " + trigger.FilterExpression));
+
+                if (_snapshot.TriggerRegistrationsChecked)
+                {
+                    var registrations = (_snapshot.TriggerRegistrations ?? new List<TriggerRegistrationInfo>()).Where(r => r.WorkflowId == flow.WorkflowId).ToList();
+                    AppendLine(_txtDetails, registrations.Count == 0
+                        ? "Trigger registration: none found (see the Triggers tab)."
+                        : "Trigger registration owner: " + string.Join("; ", registrations.Select(r => r.OwnerName + " (" + r.OwnerState + ")")));
+                }
+            }
+
+            if (flow.TriggerConditions.Count > 0)
+            {
+                AppendLine(_txtDetails, "Trigger conditions: " + string.Join("  AND  ", flow.TriggerConditions));
+            }
+
             AppendLine(_txtDetails, string.Empty);
 
             if (findings.Count == 0)
@@ -651,6 +676,7 @@ namespace FlowHealthRepairCenter.UI
             _gridFindings.DataSource = null;
             _gridRuns.DataSource = null;
             _txtDetails.Clear();
+            ClearTriggers();
 
             foreach (var metric in new[] { _mFlows, _mFlowsWithIssues, _mCritical, _mHigh, _mWarning, _mReferences })
             {

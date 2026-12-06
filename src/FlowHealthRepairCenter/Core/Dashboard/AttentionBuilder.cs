@@ -56,11 +56,18 @@ namespace FlowHealthRepairCenter.Core.Dashboard
             "FHRC001", "FHRC002", "FHRC003", "FHRC004", "FHRC014"
         };
 
+        /// <summary>Audit rules that explain why an On flow doesn't start (FLOW-ISSUES section 6).</summary>
+        private static readonly HashSet<string> TriggerRules = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "FHRC016", "FHRC017", "FHRC018", "FHRC021"
+        };
+
         public static List<AttentionItem> Build(DashboardData data, AuditSnapshot audit)
         {
             if (data == null) throw new ArgumentNullException("data");
 
-            var runsByFlow = data.PerFlow.ToDictionary(p => p.WorkflowId);
+            var runsByFlow = data.PerFlow.GroupBy(p => p.WorkflowId).ToDictionary(g => g.Key, g => g.First());
+            var silentByFlow = data.SilentFlows.GroupBy(s => s.WorkflowId).ToDictionary(g => g.Key, g => g.First());
             var findingsByFlow = audit == null
                 ? new Dictionary<Guid, List<AuditFinding>>()
                 : audit.Findings.Where(f => f.WorkflowId.HasValue).GroupBy(f => f.WorkflowId.Value).ToDictionary(g => g.Key, g => g.ToList());
@@ -78,6 +85,9 @@ namespace FlowHealthRepairCenter.Core.Dashboard
                 AddRunProblems(flow, runs, candidates);
                 AddConnectionProblems(flow, findings, candidates);
                 AddOwnerProblem(flow, candidates);
+                SilentFlowInfo silent;
+                silentByFlow.TryGetValue(flow.WorkflowId, out silent);
+                AddTriggerProblems(flow, findings, silent, candidates);
 
                 if (candidates.Count == 0)
                 {
@@ -204,6 +214,58 @@ namespace FlowHealthRepairCenter.Core.Dashboard
                 Explanation = connection.Description + (on ? string.Empty : " The flow is not on, but it will fail when it is turned on."),
                 WhatToDo = connection.RecommendedAction,
                 Evidence = string.Format("{0} ({1})", connection.RuleId, connection.ConnectionReferenceLogicalName)
+            });
+        }
+
+        /// <summary>
+        /// "On but not triggering": trigger findings from the audit and/or the silent-flow signal.
+        /// When both are present they are shown as one Critical item: the symptom plus its likely cause.
+        /// </summary>
+        private static void AddTriggerProblems(DashboardFlow flow, List<AuditFinding> findings, SilentFlowInfo silent, List<AttentionItem> items)
+        {
+            if (flow.State != FlowState.On)
+            {
+                return;
+            }
+
+            var cause = findings == null
+                ? null
+                : findings
+                    .Where(f => TriggerRules.Contains(f.RuleId ?? string.Empty) && f.Severity >= Severity.High)
+                    .OrderByDescending(f => f.Severity)
+                    .FirstOrDefault();
+
+            if (silent != null)
+            {
+                items.Add(new AttentionItem
+                {
+                    Level = cause != null ? AttentionLevel.Critical : (silent.Approximate ? AttentionLevel.Warning : AttentionLevel.High),
+                    Problem = cause != null
+                        ? "Not triggering: " + (cause.Title ?? cause.RuleId).ToLowerInvariant()
+                        : "On, but not triggering",
+                    Explanation = cause != null
+                        ? silent.Describe() + " Likely cause: " + cause.Description
+                        : silent.Describe() + " The flow is On but Dataverse isn't starting it. Check its trigger registration owner (Triggers tab), trigger conditions and row filter.",
+                    WhatToDo = cause != null
+                        ? cause.RecommendedAction
+                        : "Run an audit to check the trigger registration. If nothing is found, turn the flow off and on as an active, licensed account and test with a new row.",
+                    Evidence = cause != null ? cause.RuleId + ": " + string.Join("; ", cause.Evidence.Select(kv => kv.Key + " = " + kv.Value)) : silent.Describe()
+                });
+                return;
+            }
+
+            if (cause == null)
+            {
+                return;
+            }
+
+            items.Add(new AttentionItem
+            {
+                Level = cause.Severity == Severity.Critical ? AttentionLevel.Critical : AttentionLevel.High,
+                Problem = cause.Title,
+                Explanation = cause.Description,
+                WhatToDo = cause.RecommendedAction,
+                Evidence = cause.RuleId + ": " + string.Join("; ", cause.Evidence.Select(kv => kv.Key + " = " + kv.Value))
             });
         }
 
