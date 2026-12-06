@@ -16,7 +16,7 @@ This plan describes how to prove that FHRC:
 3. Applies approved changes safely: one at a time, against the right environment, with verification and a complete audit trail.
 4. Installs, runs and stays responsive inside XrmToolBox for environments with 1,000+ flows.
 
-**In scope:** dashboard, bulk on/off by solution, audit (rules FHRC001–FHRC015), connection health, run history, repair planning, preflight, approval, execution, rollback, environment compare, exports, settings, sign-in, packaging.
+**In scope:** dashboard, bulk on/off by solution, audit (rules FHRC001–FHRC022), trigger registrations and silent flows, connection health, run history, repair planning, preflight, approval, execution, rollback, environment compare, exports, settings, sign-in, packaging.
 
 **Out of scope:** editing flow definitions (deliberately not supported), canvas app analysis, DLP rule FHRC012 (reserved), on-premises Dynamics 365.
 
@@ -69,6 +69,11 @@ Create an unmanaged solution **`FHRCTestFixtures`** in FHRC-TEST-A containing th
 | F12 | Reference `fhrc_shared` | Used by three flows "FX Shared 1–3" | FHRC011 impact warning in preflight |
 | F13 | Reference `fhrc_hidden` | Bound to a connection owned by `fhrc.admin` and not shared | FHRC010 Unknown with user scope as `fhrc.customizer` |
 | F14 | Spare connections | Two working Outlook connections, not bound | Rebind targets |
+| F15 | Flow "FX Note Trigger" | Solution flow, Dataverse trigger "When a row is added" on Note (annotation), scope Organization; turned on by `fhrc.trigger`, then remove that user's licence and set access mode Administrative | FHRC018 High; dashboard "Not triggering" after notes are added |
+| F16 | Flow "FX Trigger Disabled" | Like F15, turned on by `fhrc.leaver`, then disable that user | FHRC017 Critical |
+| F17 | Flow "FX No Registration" | Like F15; with the flow On, delete its callbackregistration row | FHRC016 Critical |
+| F18 | Flow "FX Never" | Any trigger with trigger condition `@false` | FHRC021 High |
+| F19 | Flow "FX Mine Only" | Dataverse trigger with scope User | FHRC020 Info |
 
 Export a snapshot of TEST-A, import the same solution into TEST-B, then change TEST-B on purpose: turn one flow off, remove `fhrc_unused`, unbind `fhrc_shared`. This gives known differences for the compare tests.
 
@@ -154,6 +159,25 @@ Prerequisites: run history in Dataverse enabled for FHRC-TEST-A; let the fixture
 | BULK-08 | Tick flows that are already in the target state | They're left out, with a status message | P2 |
 | BULK-09 | Turn ON a flow with FHRC001 | Item blocked; the other items still run | P1 |
 | BULK-10 | 60+ flows in one go | UI stays responsive; cancel stops between items; report complete | P2 |
+
+### 6.3c Triggers and silent flows (TRG)
+
+| ID | Steps | Expected | Pri |
+|---|---|---|---|
+| TRG-01 | Run audit as System Administrator on TEST-A | Triggers tab lists registrations with flow, table, event, scope, owner, owner status; tab title shows the problem count | P1 |
+| TRG-02 | F15 | Row "Owner unlicensed or administrative" (High); FHRC018 with owner, state and registration date in evidence | P1 |
+| TRG-03 | F16 | Row "Owner account is disabled" (Critical); FHRC017; flow owner itself is fine (no FHRC006) | P1 |
+| TRG-04 | F17 | Row "Not registered" (Critical); FHRC016 Confirmed | P1 |
+| TRG-05 | Turn F15 off and on as `fhrc.trigger` (still enabled) without deleting | Two registrations → "Duplicate registration" and FHRC019 | P2 |
+| TRG-06 | Fix F15: off, delete registration, on as an active licensed user, re-audit | One registration, owner OK, no trigger findings | P1 |
+| TRG-07 | Owner filter: choose `fhrc.leaver` | Only that account's registrations; "Copy query" puts the Web API query on the clipboard | P2 |
+| TRG-08 | Run audit as a user without read access to callbackregistration | Audit completes; Triggers tab and dashboard say "not checked"; no FHRC016–019 | P1 |
+| TRG-09 | Audit, then dashboard (7 days) with F15 broken and 5 new notes | Needs attention: Critical "Not triggering: trigger owned by an unlicensed or administrative account", explanation with the note count | P1 |
+| TRG-10 | Dashboard without an audit of the same scope | No silent-flow items; source tooltip says to run an audit first | P2 |
+| TRG-11 | Dashboard when runs come from the Power Automate API | Silent-flow check skipped with a note | P2 |
+| TRG-12 | F18, F19 | FHRC021 High; FHRC020 Info (hidden with "Issues only") | P2 |
+| TRG-13 | Flow details of F15 | Shows the Dataverse trigger (table, event, scope, filter), registration owner and trigger conditions | P2 |
+| TRG-14 | Table with more than 50,000 new rows | Count shown as "at least 50,000"; no error | P3 |
 
 ### 6.3 Audit (AUD)
 
@@ -331,6 +355,13 @@ Prerequisites: run history in Dataverse enabled for FHRC-TEST-A; let the fixture
 | FHRC013 | F10 | `Each_embedded_connection_gets_its_own_finding` | AUD-01 |
 | FHRC014 | F11 | `Inactive_reference_is_high` | AUD-01 |
 | FHRC015 | — | `Unrecognised_entry_is_reported_as_unknown` | — |
+| FHRC016 | F17 | `On_flow_without_registration_is_critical`, `Missing_registration_is_only_a_warning_when_unlinked_registrations_exist_on_the_table` | TRG-04 |
+| FHRC017 | F16 | `Disabled_registration_owner_is_critical_even_when_flow_owner_is_fine` | TRG-03 |
+| FHRC018 | F15 | `Unlicensed_administrative_registration_owner_is_high` | TRG-02 |
+| FHRC019 | TRG-05 | `Two_registrations_for_one_flow_are_duplicates` | TRG-05 |
+| FHRC020 / 021 | F19 / F18 | `User_scope_and_always_false_conditions_are_reported` | TRG-12 |
+| FHRC022 | — | `Unlicensed_flow_owner_is_a_warning_but_service_accounts_are_not` | — |
+| Silent flows | F15 | `On_flow_without_runs_while_rows_were_created_is_silent`, `Silent_flow_with_trigger_owner_problem_is_one_critical_attention_item` | TRG-09 |
 
 ## 8. Entry and exit criteria
 

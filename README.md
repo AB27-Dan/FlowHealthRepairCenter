@@ -30,6 +30,7 @@ By **Abhishek Bhansali**, [365solution](https://www.365solution.dk/).
 | Connection health | After a Power Platform sign-in, reads connection statuses from the Power Apps API (user or admin scope). Broken, deleted or invisible connections become findings. Health that wasn't checked is never shown as healthy. |
 | Run history | Recent runs of the selected flow, with errors. "Open in Power Automate" link. |
 | Repair | Rebind a connection reference to another connection, or turn flows on and off. Preflight checks run against live data, then you approve explicitly. Each change is applied one at a time, re-read and verified, and recorded in an execution report. Rollback plans can be created from any execution. |
+| Triggers | Every Dataverse trigger registration (the hidden `callbackregistration` row behind "When a row is added, modified or deleted") with its flow, table, event, scope and owner, and whether that owner is disabled, unlicensed or in administrative mode. Shows On flows without a registration and duplicates, filters by owner (useful when someone leaves) and gives the fix steps and Web API queries. The dashboard also flags flows that are On but didn't run while their table got new rows. Reading registrations usually needs the System Administrator role. See [docs/FLOW-ISSUES.md](docs/FLOW-ISSUES.md) section 6. |
 | Compare | Load a snapshot exported from another environment (e.g. UAT) and list the differences from the current one (FHRC007). |
 | Reports | Findings and inventory (CSV), audit snapshot (JSON), repair plan (JSON), execution report (JSON/CSV), differences (CSV). They never contain flow definitions, tokens or callback URLs, and CSVs are protected against formula injection. |
 
@@ -51,6 +52,13 @@ By **Abhishek Bhansali**, [365solution](https://www.365solution.dk/).
 | FHRC013 | Connector bound to an embedded connection instead of a reference | Warning |
 | FHRC014 | Flow uses an inactive connection reference | High |
 | FHRC015 | Connector entry the parser does not recognise | Unknown |
+| FHRC016 | Flow is On with a Dataverse trigger, but no trigger registration exists (Warning, unverified, when older-format registrations on the table might belong to it) | Critical / Warning |
+| FHRC017 | Trigger registration owned by a disabled user | Critical |
+| FHRC018 | Trigger registration owned by an unlicensed or administrative account | High |
+| FHRC019 | More than one trigger registration for the same flow (runs twice) | Warning |
+| FHRC020 | Trigger scope is User (only one user's rows start the flow) | Info |
+| FHRC021 | Trigger condition that can never be true | High |
+| FHRC022 | Flow owner has no licence in the environment (unverified) | Warning |
 
 FHRC012 (connector blocked by DLP policy) is reserved.
 
